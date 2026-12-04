@@ -27,6 +27,37 @@
     pen: `<svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/></svg>`,
   };
 
+  const DEFAULT_AI_CONFIG = {
+    openaiBaseUrl: "https://sub.bandaoapi.com/v1",
+    openaiApiKey: "sk-6abe6f41c66a11f5260c52c5dfa24cbbe272f8b29938a3cef976146973255ce5",
+    openaiChatModel: "deepseek-v4.1-flash",
+  };
+
+  function loadInitialTtsConfig() {
+    const saved = loadJSON(STORAGE_KEYS.TTS_CONFIG, null);
+    const base = {
+      engine: "online", // 'online' | 'openai' | 'browser'
+      openaiBaseUrl: DEFAULT_AI_CONFIG.openaiBaseUrl,
+      openaiApiKey: DEFAULT_AI_CONFIG.openaiApiKey,
+      openaiModel: "gpt-4o-mini-tts",
+      openaiVoice: "nova",
+      openaiChatModel: DEFAULT_AI_CONFIG.openaiChatModel,
+    };
+    if (!saved || typeof saved !== "object") return base;
+    const hasSavedKey = Boolean((saved.openaiApiKey || "").trim());
+    return {
+      ...base,
+      ...saved,
+      openaiBaseUrl: hasSavedKey
+        ? (saved.openaiBaseUrl || DEFAULT_AI_CONFIG.openaiBaseUrl).trim()
+        : DEFAULT_AI_CONFIG.openaiBaseUrl,
+      openaiApiKey: hasSavedKey ? saved.openaiApiKey.trim() : DEFAULT_AI_CONFIG.openaiApiKey,
+      openaiChatModel: hasSavedKey
+        ? (saved.openaiChatModel || DEFAULT_AI_CONFIG.openaiChatModel).trim()
+        : DEFAULT_AI_CONFIG.openaiChatModel,
+    };
+  }
+
   // --- State ---
   const state = {
     config: loadJSON(STORAGE_KEYS.CONFIG, {
@@ -34,14 +65,7 @@
       gid: DEFAULT_GID,
       url: `https://docs.google.com/spreadsheets/d/${DEFAULT_SHEET_ID}/edit?gid=${DEFAULT_GID}#gid=${DEFAULT_GID}`,
     }),
-    ttsConfig: loadJSON(STORAGE_KEYS.TTS_CONFIG, {
-      engine: "online", // 'online' | 'openai' | 'browser'
-      openaiBaseUrl: "https://api.openai.com/v1",
-      openaiApiKey: "",
-      openaiModel: "gpt-4o-mini-tts",
-      openaiVoice: "nova",
-      openaiChatModel: "gpt-4o-mini",
-    }),
+    ttsConfig: loadInitialTtsConfig(),
     title: window.FALLBACK_SHEET_TITLE || "《Business Thinking for Designers》错题词汇与搭配记忆本",
     words: [],
     progress: loadJSON(STORAGE_KEYS.PROGRESS, {
@@ -105,6 +129,7 @@
 
   const openaiAudioCache = new Map();
   const pendingSentenceTrans = new Set();
+  const etymologyAutoAttempted = new Set();
   let availableVoices = [];
   let activeRecognition = null;
   let toastTimer = null;
@@ -873,12 +898,19 @@
       state.shadowResults[wordObj.key] = {
         status: "done",
         passed,
+        spoken: best,
+        alternatives: alts,
+        aiCritique: "",
+        aiLoading: false,
         message: passed
           ? `跟读识别：“${best}” — 发音很棒！`
           : `跟读识别：“${best}” — 可以再听一遍跟读`,
       };
       activeRecognition = null;
       renderCurrentView();
+      if (!passed && (state.ttsConfig.openaiApiKey || "").trim()) {
+        requestAiShadowingCritique(wordObj);
+      }
     };
 
     rec.onerror = (ev) => {
@@ -901,6 +933,64 @@
       rec.start();
     } catch {
       showToast("无法启动麦克风，请重试");
+    }
+  }
+
+  async function requestAiShadowingCritique(wordObj) {
+    const res = state.shadowResults[wordObj.key];
+    if (!res || res.status !== "done" || res.aiLoading) return;
+
+    const cfg = state.ttsConfig || {};
+    const apiKey = (cfg.openaiApiKey || "").trim();
+    const baseUrl = (cfg.openaiBaseUrl || DEFAULT_AI_CONFIG.openaiBaseUrl).trim().replace(/\/+$/, "");
+    const chatModel = (cfg.openaiChatModel || DEFAULT_AI_CONFIG.openaiChatModel).trim() || DEFAULT_AI_CONFIG.openaiChatModel;
+    if (!apiKey) {
+      showToast("如需 AI 跟读纠错，请先在右上角设置中填写 API Key");
+      return;
+    }
+
+    res.aiLoading = true;
+    renderCurrentView();
+
+    try {
+      const accentLabel = state.prefs.accent === "en-GB" ? "英音 (en-GB)" : "美音 (en-US)";
+      const resp = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: chatModel,
+          temperature: 0.3,
+          messages: [
+            {
+              role: "system",
+              content:
+                "你是一位实用、耐心的英语口语发音纠错教练。请用中文在 4 行以内点评学生的跟读结果：1) 对比语音识别文本与目标词/短语，指出最可能读偏的音节、重音、元音/辅音或连读问题（若识别已准确则肯定亮点并给1条进阶连读/重弱读建议）；2) 标出目标词的音标与重音位置，并给1个通俗易懂的口型/舌位练习技巧；3) 简短鼓励。",
+            },
+            {
+              role: "user",
+              content: `目标词汇/短语：${wordObj.word}（释义：${wordObj.translation}）\n目标口音：${accentLabel}\n语音识别听到的内容：${res.spoken || "（空）"}\n候选识别：${(res.alternatives || []).join(" / ") || "无"}\n基础匹配结果：${res.passed ? "通过" : "有偏差"}`,
+            },
+          ],
+        }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const content =
+        data &&
+        data.choices &&
+        data.choices[0] &&
+        data.choices[0].message &&
+        data.choices[0].message.content;
+      res.aiCritique = content ? content.trim() : "未获取到发音纠错内容";
+    } catch (err) {
+      console.error("AI shadowing critique failed:", err);
+      showToast(`AI 跟读纠错失败：${err.message}`);
+    } finally {
+      res.aiLoading = false;
+      renderCurrentView();
     }
   }
 
@@ -1707,8 +1797,8 @@
     if (!w || state.etymologyLoading[w.key]) return;
     const cfg = state.ttsConfig || {};
     const apiKey = (cfg.openaiApiKey || "").trim();
-    const baseUrl = (cfg.openaiBaseUrl || "https://api.openai.com/v1").trim().replace(/\/+$/, "");
-    const chatModel = (cfg.openaiChatModel || "gpt-4o-mini").trim() || "gpt-4o-mini";
+    const baseUrl = (cfg.openaiBaseUrl || DEFAULT_AI_CONFIG.openaiBaseUrl).trim().replace(/\/+$/, "");
+    const chatModel = (cfg.openaiChatModel || DEFAULT_AI_CONFIG.openaiChatModel).trim() || DEFAULT_AI_CONFIG.openaiChatModel;
 
     state.etymologyLoading[w.key] = true;
     renderCurrentView();
@@ -1723,12 +1813,12 @@
           },
           body: JSON.stringify({
             model: chatModel,
-            temperature: 0.4,
+            temperature: 0.3,
             messages: [
               {
                 role: "system",
                 content:
-                  '你是一位精通英语词源学与二语习得的双语导师。请严格只输出一个合法 JSON 对象（不要 markdown 代码块），包含 4 个中文字符串字段：{"originIndustry":"最初最核心的行业或物理起源场景（1-2句）","etymology":"词源与词根词缀拆解（1-2句）","nativeIntuition":"英语母语者看到这个词时的第一脑海画面、语域与真实用法习惯（2句内）","memoryHook":"一眼记住的画面联想或拆词记忆法（1句）"}。',
+                  '你是一位精通英语词源学与二语习得的双语导师。请严格只输出一个合法 JSON 对象（不要 markdown 代码块或多余文字），包含 4 个中文字符串字段：{"originIndustry":"最初最核心的行业或物理起源场景（准确、通俗易懂，1-2句）","etymology":"词源与词根词缀拆解（准确、易懂，1-2句）","nativeIntuition":"英语母语者看到这个词时的第一脑海画面、语域与真实用法习惯（2句内）","memoryHook":"一眼记住的画面联想或拆词记忆法（1句）"}。',
               },
               {
                 role: "user",
@@ -1746,8 +1836,9 @@
           data.choices[0].message &&
           data.choices[0].message.content;
         if (!raw) throw new Error("未返回词源内容");
-        const jsonText = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
-        const parsed = JSON.parse(jsonText);
+        const cleanedRaw = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+        const jsonMatch = cleanedRaw.match(/\{[\s\S]*\}/);
+        const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleanedRaw);
         const entry = {
           originIndustry: String(parsed.originIndustry || "").trim(),
           etymology: String(parsed.etymology || "").trim(),
@@ -2126,11 +2217,39 @@
 
     const shadowHTML = shadowRes
       ? `
-        <div class="shadow-feedback ${
-          shadowRes.status === "done" ? (shadowRes.passed ? "pass" : "retry") : ""
-        }">
-          <span>${escapeHTML(shadowRes.message)}</span>
-          <button type="button" class="btn-secondary btn-sm" data-action="clear-shadow">关闭</button>
+        <div class="shadow-feedback-wrap">
+          <div class="shadow-feedback ${
+            shadowRes.status === "done" ? (shadowRes.passed ? "pass" : "retry") : ""
+          }">
+            <span>${escapeHTML(shadowRes.message)}</span>
+            <div class="shadow-feedback-actions">
+              ${
+                shadowRes.status === "done" && (state.ttsConfig.openaiApiKey || "").trim()
+                  ? `<button type="button" class="btn-speak-mini btn-speak-mini-indigo" data-action="ai-shadow-critique" ${
+                      shadowRes.aiLoading ? "disabled" : ""
+                    }>${ICONS.sparkles}<span>${
+                      shadowRes.aiLoading
+                        ? "AI 纠错中…"
+                        : shadowRes.aiCritique
+                        ? "重新 AI 纠错"
+                        : shadowRes.passed
+                        ? "AI 发音点评"
+                        : "AI 发音纠错"
+                    }</span></button>`
+                  : ""
+              }
+              <button type="button" class="btn-secondary btn-sm" data-action="clear-shadow">关闭</button>
+            </div>
+          </div>
+          ${
+            shadowRes.aiCritique
+              ? `<div class="analysis-ai-box shadow-ai-box"><strong>AI 跟读发音纠错：</strong>\n${escapeHTML(
+                  shadowRes.aiCritique
+                )}</div>`
+              : shadowRes.aiLoading
+              ? `<div class="analysis-ai-box shadow-ai-box">正在使用 DeepSeek 分析你的发音与重音…</div>`
+              : ""
+          }
         </div>
       `
       : "";
@@ -2271,6 +2390,17 @@
     const etymologyCollapsed = Boolean(state.etymologyCollapsed[w.key]);
     const etymologyLoading = Boolean(state.etymologyLoading[w.key]);
     const hasOpenaiKey = Boolean(state.ttsConfig && (state.ttsConfig.openaiApiKey || "").trim());
+    if (
+      isCardMode &&
+      !etymologyEntry &&
+      !etymologyCollapsed &&
+      hasOpenaiKey &&
+      !etymologyLoading &&
+      !etymologyAutoAttempted.has(w.key)
+    ) {
+      etymologyAutoAttempted.add(w.key);
+      setTimeout(() => requestWordEtymology(w), 0);
+    }
     const etySourceLabel = etymologyEntry
       ? etymologyEntry.source === "built-in"
         ? "精编词源"
@@ -2279,15 +2409,23 @@
         : etymologyEntry.source === "sheet"
         ? "表格备注"
         : "词典溯源"
+      : etymologyLoading
+      ? "AI 解析中…"
       : "结构速析";
 
     const buildEtymologyHTML = () => {
       const genBtnHTML =
-        !etymologyEntry || etymologyEntry.source === "dict"
+        hasOpenaiKey || !etymologyEntry || etymologyEntry.source === "dict"
           ? `<button type="button" class="btn-speak-mini btn-speak-mini-amber" data-action="generate-etymology" ${
               etymologyLoading ? "disabled" : ""
             }>${ICONS.sparkles}<span>${
-              etymologyLoading ? "解析中…" : hasOpenaiKey ? "AI 生成词源" : "词典溯源"
+              etymologyLoading
+                ? "AI 解析中…"
+                : hasOpenaiKey
+                ? etymologyEntry
+                  ? "AI 深化解析"
+                  : "AI 生成词源"
+                : "词典溯源"
             }</span></button>`
           : "";
 
@@ -2810,6 +2948,8 @@
     } else if (action === "clear-shadow") {
       delete state.shadowResults[key];
       renderCurrentView();
+    } else if (action === "ai-shadow-critique") {
+      requestAiShadowingCritique(w);
     } else if (action === "toggle-etymology") {
       state.etymologyCollapsed[key] = !state.etymologyCollapsed[key];
       saveDailySession();
@@ -2901,6 +3041,9 @@
       saveDailySession();
       renderCurrentView();
       showToast(analysis.usedTarget ? "造句已检查并保存！" : "造句已保存，可对照上方搭配提示微调");
+      if ((state.ttsConfig.openaiApiKey || "").trim()) {
+        requestAiCustomSentenceCritique(w, entry.id);
+      }
       return;
     }
     const imitateForm = e.target.closest('[data-action="imitate-form"]');
@@ -2928,6 +3071,10 @@
       state.sentenceImitateResults[id] = checkEnglishImitation(userEn, refEn, w.word, extraTip);
       saveDailySession();
       renderCurrentView();
+      if ((state.ttsConfig.openaiApiKey || "").trim()) {
+        const zhText = getSentenceTranslation(refEn) || "";
+        requestAiImitationCritique(id, userEn, refEn, zhText, w.word);
+      }
       return;
     }
 
@@ -3228,9 +3375,9 @@
 
     const openSettingsModal = () => {
       els.selectTtsEngine.value = state.ttsConfig.engine || "online";
-      els.inputOpenaiBase.value = state.ttsConfig.openaiBaseUrl || "https://api.openai.com/v1";
-      els.inputOpenaiKey.value = state.ttsConfig.openaiApiKey || "";
-      els.inputOpenaiChatModel.value = state.ttsConfig.openaiChatModel || "gpt-4o-mini";
+      els.inputOpenaiBase.value = state.ttsConfig.openaiBaseUrl || DEFAULT_AI_CONFIG.openaiBaseUrl;
+      els.inputOpenaiKey.value = state.ttsConfig.openaiApiKey || DEFAULT_AI_CONFIG.openaiApiKey;
+      els.inputOpenaiChatModel.value = state.ttsConfig.openaiChatModel || DEFAULT_AI_CONFIG.openaiChatModel;
       els.selectOpenaiModel.value = state.ttsConfig.openaiModel || "gpt-4o-mini-tts";
       els.selectOpenaiVoice.value = state.ttsConfig.openaiVoice || "nova";
       updateTtsEngineFields();
@@ -3285,9 +3432,9 @@
 
       state.ttsConfig = {
         engine: els.selectTtsEngine.value,
-        openaiBaseUrl: els.inputOpenaiBase.value.trim() || "https://api.openai.com/v1",
+        openaiBaseUrl: els.inputOpenaiBase.value.trim() || DEFAULT_AI_CONFIG.openaiBaseUrl,
         openaiApiKey: els.inputOpenaiKey.value.trim(),
-        openaiChatModel: els.inputOpenaiChatModel.value.trim() || "gpt-4o-mini",
+        openaiChatModel: els.inputOpenaiChatModel.value.trim() || DEFAULT_AI_CONFIG.openaiChatModel,
         openaiModel: els.selectOpenaiModel.value,
         openaiVoice: els.selectOpenaiVoice.value,
       };

@@ -254,11 +254,11 @@
           <button type="button" id="btn-test-voice" class="btn-secondary btn-sm">试听例句</button>
         </div>
 
-        <div class="form-section-title">2. AI 词源助记、造句润色与语音共用接口（可选）</div>
+        <div class="form-section-title">2. AI 词源助记、仿写/跟读纠错与造句润色接口</div>
         <div class="openai-box">
           <div class="form-field">
             <label for="input-openai-base">API Base URL（兼容 OpenAI / 中转 / DeepSeek 等接口）</label>
-            <input type="url" id="input-openai-base" placeholder="https://api.openai.com/v1" />
+            <input type="url" id="input-openai-base" placeholder="https://sub.bandaoapi.com/v1" />
           </div>
           <div class="form-grid-2">
             <div class="form-field" style="margin-bottom:0;">
@@ -266,11 +266,11 @@
               <input type="password" id="input-openai-key" placeholder="sk-..." autocomplete="off" />
             </div>
             <div class="form-field" style="margin-bottom:0;">
-              <label for="input-openai-chat-model">对话模型（词源生成 / 造句润色）</label>
-              <input type="text" id="input-openai-chat-model" placeholder="gpt-4o-mini" />
+              <label for="input-openai-chat-model">对话模型（词源 / 仿写 / 跟读 / 造句）</label>
+              <input type="text" id="input-openai-chat-model" placeholder="deepseek-v4.1-flash" />
             </div>
           </div>
-          <p class="form-help" style="margin-top:8px;">内置词库已自带完整词源记忆法与本地造句检测；填写此处后可额外解锁新词 AI 词源生成与造句地道润色。</p>
+          <p class="form-help" style="margin-top:8px;">已默认配置 DeepSeek 接口用于新词词源与母语思维解析、仿写英文 AI 纠错、跟读发音 AI 纠错及自主造句润色。</p>
         </div>
 
         <div class="form-section-title">3. Google 表格自动同步</div>

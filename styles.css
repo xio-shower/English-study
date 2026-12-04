@@ -1288,6 +1288,23 @@ kbd {
   line-height: 1.6;
 }
 
+.shadow-feedback-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shadow-feedback-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.shadow-ai-box {
+  font-size: 0.78rem;
+}
+
 mark.term-mark {
   background: rgba(253, 230, 138, 0.85);
   color: var(--ink);
