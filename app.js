@@ -936,15 +936,81 @@
     }
   }
 
+  function isLocalProxyAvailable() {
+    const host = window.location && window.location.hostname;
+    return host === "127.0.0.1" || host === "localhost";
+  }
+
+  async function callAiChat(messages, temperature = 0.3) {
+    const cfg = state.ttsConfig || {};
+    const apiKey = (cfg.openaiApiKey || "").trim();
+    const baseUrl = (cfg.openaiBaseUrl || DEFAULT_AI_CONFIG.openaiBaseUrl).trim().replace(/\/+$/, "");
+    const chatModel =
+      (cfg.openaiChatModel || DEFAULT_AI_CONFIG.openaiChatModel).trim() || DEFAULT_AI_CONFIG.openaiChatModel;
+    if (!apiKey) {
+      throw new Error("未配置 API Key，请先在右上角设置中填写");
+    }
+
+    const payload = JSON.stringify({
+      model: chatModel,
+      temperature,
+      messages,
+    });
+
+    const useProxy = isLocalProxyAvailable();
+    const endpoint = useProxy ? "/api/ai/chat/completions" : `${baseUrl}/chat/completions`;
+    const headers = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (useProxy) {
+      headers["X-Target-Base"] = baseUrl;
+    }
+
+    let resp;
+    try {
+      resp = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: payload,
+      });
+    } catch (err) {
+      if (!useProxy) {
+        throw new Error(
+          `浏览器跨域拦截（${baseUrl} 未返回 Access-Control-Allow-Origin）。请双击 G:\\danci\\启动单词本.bat 通过本地代理打开，或在设置中改用支持跨域的 API 接口`
+        );
+      }
+      throw err;
+    }
+
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const errData = await resp.json();
+        if (errData && errData.error && errData.error.message) {
+          detail = `${detail}: ${errData.error.message}`;
+        }
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+
+    const data = await resp.json();
+    const content =
+      data &&
+      data.choices &&
+      data.choices[0] &&
+      data.choices[0].message &&
+      data.choices[0].message.content;
+    return content ? String(content).trim() : "";
+  }
+
   async function requestAiShadowingCritique(wordObj) {
     const res = state.shadowResults[wordObj.key];
     if (!res || res.status !== "done" || res.aiLoading) return;
 
-    const cfg = state.ttsConfig || {};
-    const apiKey = (cfg.openaiApiKey || "").trim();
-    const baseUrl = (cfg.openaiBaseUrl || DEFAULT_AI_CONFIG.openaiBaseUrl).trim().replace(/\/+$/, "");
-    const chatModel = (cfg.openaiChatModel || DEFAULT_AI_CONFIG.openaiChatModel).trim() || DEFAULT_AI_CONFIG.openaiChatModel;
-    if (!apiKey) {
+    if (!((state.ttsConfig && state.ttsConfig.openaiApiKey) || "").trim()) {
       showToast("如需 AI 跟读纠错，请先在右上角设置中填写 API Key");
       return;
     }
@@ -954,37 +1020,21 @@
 
     try {
       const accentLabel = state.prefs.accent === "en-GB" ? "英音 (en-GB)" : "美音 (en-US)";
-      const resp = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: chatModel,
-          temperature: 0.3,
-          messages: [
-            {
-              role: "system",
-              content:
-                "你是一位实用、耐心的英语口语发音纠错教练。请用中文在 4 行以内点评学生的跟读结果：1) 对比语音识别文本与目标词/短语，指出最可能读偏的音节、重音、元音/辅音或连读问题（若识别已准确则肯定亮点并给1条进阶连读/重弱读建议）；2) 标出目标词的音标与重音位置，并给1个通俗易懂的口型/舌位练习技巧；3) 简短鼓励。",
-            },
-            {
-              role: "user",
-              content: `目标词汇/短语：${wordObj.word}（释义：${wordObj.translation}）\n目标口音：${accentLabel}\n语音识别听到的内容：${res.spoken || "（空）"}\n候选识别：${(res.alternatives || []).join(" / ") || "无"}\n基础匹配结果：${res.passed ? "通过" : "有偏差"}`,
-            },
-          ],
-        }),
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
-      const content =
-        data &&
-        data.choices &&
-        data.choices[0] &&
-        data.choices[0].message &&
-        data.choices[0].message.content;
-      res.aiCritique = content ? content.trim() : "未获取到发音纠错内容";
+      const content = await callAiChat(
+        [
+          {
+            role: "system",
+            content:
+              "你是一位实用、耐心的英语口语发音纠错教练。请用中文在 4 行以内点评学生的跟读结果：1) 对比语音识别文本与目标词/短语，指出最可能读偏的音节、重音、元音/辅音或连读问题（若识别已准确则肯定亮点并给1条进阶连读/重弱读建议）；2) 标出目标词的音标与重音位置，并给1个通俗易懂的口型/舌位练习技巧；3) 简短鼓励。",
+          },
+          {
+            role: "user",
+            content: `目标词汇/短语：${wordObj.word}（释义：${wordObj.translation}）\n目标口音：${accentLabel}\n语音识别听到的内容：${res.spoken || "（空）"}\n候选识别：${(res.alternatives || []).join(" / ") || "无"}\n基础匹配结果：${res.passed ? "通过" : "有偏差"}`,
+          },
+        ],
+        0.3
+      );
+      res.aiCritique = content || "未获取到发音纠错内容";
     } catch (err) {
       console.error("AI shadowing critique failed:", err);
       showToast(`AI 跟读纠错失败：${err.message}`);
@@ -1672,11 +1722,7 @@
     const resObj = state.sentenceImitateResults[id];
     if (!resObj || resObj.aiLoading) return;
 
-    const cfg = state.ttsConfig || {};
-    const apiKey = (cfg.openaiApiKey || "").trim();
-    const baseUrl = (cfg.openaiBaseUrl || "https://api.openai.com/v1").trim().replace(/\/+$/, "");
-    const chatModel = (cfg.openaiChatModel || "gpt-4o-mini").trim() || "gpt-4o-mini";
-    if (!apiKey) {
+    if (!((state.ttsConfig && state.ttsConfig.openaiApiKey) || "").trim()) {
       showToast("如需 AI 深度批改，请先在右上角设置中填写 API Key");
       return;
     }
@@ -1685,37 +1731,21 @@
     renderCurrentView();
 
     try {
-      const resp = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: chatModel,
-          temperature: 0.3,
-          messages: [
-            {
-              role: "system",
-              content:
-                "你是一位严谨简练的雅思写作与口语导师。请用中文在 4 行以内点评学生的英文仿写：1) 指出语法或搭配错误（若无则肯定）；2) 给出 1 个更地道的修改建议或升级表达；3) 给出简短鼓励。",
-            },
-            {
-              role: "user",
-              content: `目标词汇/搭配：${targetTerm}\n中文句意：${zhText}\n参考英文：${refEn}\n我的仿写：${userEn}`,
-            },
-          ],
-        }),
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
-      const content =
-        data &&
-        data.choices &&
-        data.choices[0] &&
-        data.choices[0].message &&
-        data.choices[0].message.content;
-      resObj.aiCritique = content ? content.trim() : "未获取到批改内容";
+      const content = await callAiChat(
+        [
+          {
+            role: "system",
+            content:
+              "你是一位严谨简练的雅思写作与口语导师。请用中文在 4 行以内点评学生的英文仿写：1) 指出语法或搭配错误（若无则肯定）；2) 给出 1 个更地道的修改建议或升级表达；3) 给出简短鼓励。",
+          },
+          {
+            role: "user",
+            content: `目标词汇/搭配：${targetTerm}\n中文句意：${zhText}\n参考英文：${refEn}\n我的仿写：${userEn}`,
+          },
+        ],
+        0.3
+      );
+      resObj.aiCritique = content || "未获取到批改内容";
     } catch (err) {
       console.error("AI critique failed:", err);
       showToast(`AI 批改请求失败：${err.message}`);
@@ -1797,44 +1827,26 @@
     if (!w || state.etymologyLoading[w.key]) return;
     const cfg = state.ttsConfig || {};
     const apiKey = (cfg.openaiApiKey || "").trim();
-    const baseUrl = (cfg.openaiBaseUrl || DEFAULT_AI_CONFIG.openaiBaseUrl).trim().replace(/\/+$/, "");
-    const chatModel = (cfg.openaiChatModel || DEFAULT_AI_CONFIG.openaiChatModel).trim() || DEFAULT_AI_CONFIG.openaiChatModel;
 
     state.etymologyLoading[w.key] = true;
     renderCurrentView();
 
     try {
       if (apiKey) {
-        const resp = await fetch(`${baseUrl}/chat/completions`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model: chatModel,
-            temperature: 0.3,
-            messages: [
-              {
-                role: "system",
-                content:
-                  '你是一位精通英语词源学与二语习得的双语导师。请严格只输出一个合法 JSON 对象（不要 markdown 代码块或多余文字），包含 4 个中文字符串字段：{"originIndustry":"最初最核心的行业或物理起源场景（准确、通俗易懂，1-2句）","etymology":"词源与词根词缀拆解（准确、易懂，1-2句）","nativeIntuition":"英语母语者看到这个词时的第一脑海画面、语域与真实用法习惯（2句内）","memoryHook":"一眼记住的画面联想或拆词记忆法（1句）"}。',
-              },
-              {
-                role: "user",
-                content: `词汇/搭配：${w.word}\n参考释义：${w.translation}\n原句：${w.sentence || "无"}`,
-              },
-            ],
-          }),
-        });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const data = await resp.json();
-        const raw =
-          data &&
-          data.choices &&
-          data.choices[0] &&
-          data.choices[0].message &&
-          data.choices[0].message.content;
+        const raw = await callAiChat(
+          [
+            {
+              role: "system",
+              content:
+                '你是一位精通英语词源学与二语习得的双语导师。请严格只输出一个合法 JSON 对象（不要 markdown 代码块或多余文字），包含 4 个中文字符串字段：{"originIndustry":"最初最核心的行业或物理起源场景（准确、通俗易懂，1-2句）","etymology":"词源与词根词缀拆解（准确、易懂，1-2句）","nativeIntuition":"英语母语者看到这个词时的第一脑海画面、语域与真实用法习惯（2句内）","memoryHook":"一眼记住的画面联想或拆词记忆法（1句）"}。',
+            },
+            {
+              role: "user",
+              content: `词汇/搭配：${w.word}\n参考释义：${w.translation}\n原句：${w.sentence || "无"}`,
+            },
+          ],
+          0.3
+        );
         if (!raw) throw new Error("未返回词源内容");
         const cleanedRaw = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
         const jsonMatch = cleanedRaw.match(/\{[\s\S]*\}/);
@@ -2059,11 +2071,7 @@
     const item = list.find((s) => s.id === sentenceId);
     if (!item || item.aiLoading) return;
 
-    const cfg = state.ttsConfig || {};
-    const apiKey = (cfg.openaiApiKey || "").trim();
-    const baseUrl = (cfg.openaiBaseUrl || "https://api.openai.com/v1").trim().replace(/\/+$/, "");
-    const chatModel = (cfg.openaiChatModel || "gpt-4o-mini").trim() || "gpt-4o-mini";
-    if (!apiKey) {
+    if (!((state.ttsConfig && state.ttsConfig.openaiApiKey) || "").trim()) {
       showToast("如需 AI 润色批改，请先在右上角设置中填写 API Key");
       return;
     }
@@ -2072,37 +2080,21 @@
     renderCurrentView();
 
     try {
-      const resp = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: chatModel,
-          temperature: 0.3,
-          messages: [
-            {
-              role: "system",
-              content:
-                "你是一位耐心的英语母语写作教练。请用中文在 4 行内点评学生用目标词汇自造的句子：1) 语法与搭配是否正确、用词是否符合母语者语域；2) 给出 1 个更自然地道的母语者升级改写句；3) 简短鼓励。",
-            },
-            {
-              role: "user",
-              content: `目标词汇/搭配：${w.word}（释义：${w.translation}）\n学生造句：${item.text}`,
-            },
-          ],
-        }),
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
-      const content =
-        data &&
-        data.choices &&
-        data.choices[0] &&
-        data.choices[0].message &&
-        data.choices[0].message.content;
-      item.aiCritique = content ? content.trim() : "未获取到 AI 润色内容";
+      const content = await callAiChat(
+        [
+          {
+            role: "system",
+            content:
+              "你是一位耐心的英语母语写作教练。请用中文在 4 行内点评学生用目标词汇自造的句子：1) 语法与搭配是否正确、用词是否符合母语者语域；2) 给出 1 个更自然地道的母语者升级改写句；3) 简短鼓励。",
+          },
+          {
+            role: "user",
+            content: `目标词汇/搭配：${w.word}（释义：${w.translation}）\n学生造句：${item.text}`,
+          },
+        ],
+        0.3
+      );
+      item.aiCritique = content || "未获取到 AI 润色内容";
       saveCustomSentences();
     } catch (err) {
       console.error("AI sentence critique failed:", err);
