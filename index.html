@@ -25,7 +25,7 @@
           </div>
           <div class="brand-text">
             <h1 id="notebook-title" class="notebook-title">《Business Thinking for Designers》错题词汇与搭配记忆本</h1>
-            <p class="notebook-subtitle">点击词汇或喇叭朗读跟读 · 默写中文自测 · 雅思写作/口语迁移 · 自动同步表格</p>
+            <p class="notebook-subtitle">词源与母语思维助记 · 点击朗读跟读 · 默写自测 · 自主造句练习 · 自动同步表格</p>
           </div>
         </div>
 
@@ -225,18 +225,10 @@
           <p class="form-help" id="tts-engine-desc">单词使用真人词典音，长句使用在线自然神经语音；若断网自动回退本地语音。</p>
         </div>
 
-        <div id="openai-config-box" class="openai-box" hidden>
-          <div class="form-field">
-            <label for="input-openai-base">API Base URL（兼容 OpenAI 中转接口）</label>
-            <input type="url" id="input-openai-base" placeholder="https://api.openai.com/v1" />
-          </div>
-          <div class="form-field">
-            <label for="input-openai-key">API Key（仅保存在当前浏览器本地）</label>
-            <input type="password" id="input-openai-key" placeholder="sk-..." autocomplete="off" />
-          </div>
+        <div id="openai-tts-box" class="openai-box" hidden>
           <div class="form-grid-2">
             <div class="form-field" style="margin-bottom:0;">
-              <label for="select-openai-model">模型</label>
+              <label for="select-openai-model">TTS 语音模型</label>
               <select id="select-openai-model">
                 <option value="gpt-4o-mini-tts">gpt-4o-mini-tts（最自然）</option>
                 <option value="tts-1">tts-1（快速）</option>
@@ -262,7 +254,26 @@
           <button type="button" id="btn-test-voice" class="btn-secondary btn-sm">试听例句</button>
         </div>
 
-        <div class="form-section-title">2. Google 表格自动同步</div>
+        <div class="form-section-title">2. AI 词源助记、造句润色与语音共用接口（可选）</div>
+        <div class="openai-box">
+          <div class="form-field">
+            <label for="input-openai-base">API Base URL（兼容 OpenAI / 中转 / DeepSeek 等接口）</label>
+            <input type="url" id="input-openai-base" placeholder="https://api.openai.com/v1" />
+          </div>
+          <div class="form-grid-2">
+            <div class="form-field" style="margin-bottom:0;">
+              <label for="input-openai-key">API Key（仅保存在当前浏览器本地）</label>
+              <input type="password" id="input-openai-key" placeholder="sk-..." autocomplete="off" />
+            </div>
+            <div class="form-field" style="margin-bottom:0;">
+              <label for="input-openai-chat-model">对话模型（词源生成 / 造句润色）</label>
+              <input type="text" id="input-openai-chat-model" placeholder="gpt-4o-mini" />
+            </div>
+          </div>
+          <p class="form-help" style="margin-top:8px;">内置词库已自带完整词源记忆法与本地造句检测；填写此处后可额外解锁新词 AI 词源生成与造句地道润色。</p>
+        </div>
+
+        <div class="form-section-title">3. Google 表格自动同步</div>
         <div class="form-field">
           <label for="input-sheet-url">Google 表格链接</label>
           <input type="url" id="input-sheet-url" required placeholder="https://docs.google.com/spreadsheets/d/..." />
@@ -284,6 +295,7 @@
 
   <script src="fallback-data.js"></script>
   <script src="sentence-translations.js"></script>
+  <script src="word-etymology.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

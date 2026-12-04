@@ -1296,6 +1296,294 @@ mark.term-mark {
   border-radius: 6px;
 }
 
+/* Etymology & Native Speaker Memory Box */
+.context-box-etymology {
+  background: rgba(255, 251, 235, 0.72);
+  border: 1px solid var(--amber-200);
+}
+
+.ety-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.context-label-etymology {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--amber-800);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.context-label-etymology::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d97706;
+}
+
+.ety-source-badge {
+  font-size: 0.66rem;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--amber-100);
+  color: var(--amber-800);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
+.btn-speak-mini-amber {
+  border-color: var(--amber-200);
+  color: var(--amber-800);
+}
+
+.btn-speak-mini-amber:hover {
+  border-color: #d97706;
+  color: #78350f;
+}
+
+.etymology-grid {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ety-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ety-item-hook {
+  background: rgba(236, 253, 245, 0.72);
+  border-color: rgba(167, 243, 208, 0.85);
+}
+
+.ety-tag {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  letter-spacing: 0.01em;
+}
+
+.ety-tag-domain {
+  background: var(--amber-100);
+  color: var(--amber-800);
+}
+
+.ety-tag-root {
+  background: var(--brand-50);
+  color: var(--brand-700);
+}
+
+.ety-tag-native {
+  background: var(--indigo-50);
+  color: var(--indigo-700);
+}
+
+.ety-tag-hook {
+  background: var(--emerald-50);
+  color: var(--emerald-700);
+  border: 1px solid var(--emerald-200);
+}
+
+.ety-text {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  line-height: 1.62;
+}
+
+.etymology-fallback {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+/* Custom Sentence Maker (自主造句) */
+.context-box-maker {
+  background: rgba(236, 253, 245, 0.48);
+  border: 1px solid rgba(167, 243, 208, 0.9);
+}
+
+.context-label-maker {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--emerald-700);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.context-label-maker svg {
+  width: 14px;
+  height: 14px;
+}
+
+.maker-count-badge {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--emerald-50);
+  color: var(--emerald-700);
+  border: 1px solid var(--emerald-200);
+}
+
+.scene-chips-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.scene-label {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.scene-chip {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 0.69rem;
+  font-weight: 500;
+  transition: var(--transition);
+}
+
+.scene-chip:hover {
+  border-color: var(--emerald-200);
+  color: var(--emerald-700);
+}
+
+.scene-chip.is-active {
+  background: var(--emerald-600);
+  border-color: var(--emerald-600);
+  color: #ffffff;
+}
+
+.maker-pattern-hint {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  line-height: 1.55;
+}
+
+.maker-pattern-hint code {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--emerald-700);
+  background: rgba(255, 255, 255, 0.9);
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--emerald-200);
+}
+
+.maker-scene-tip {
+  color: var(--ink-secondary);
+}
+
+.saved-sentences-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.saved-sentence-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--border);
+}
+
+.saved-sentence-item.is-valid {
+  border-left: 3px solid var(--emerald-600);
+}
+
+.saved-sentence-item.is-warn {
+  border-left: 3px solid #f59e0b;
+}
+
+.saved-sentence-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.saved-status-pill {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.saved-status-pill.ok {
+  background: var(--emerald-50);
+  color: var(--emerald-700);
+}
+
+.saved-status-pill.warn {
+  background: var(--amber-50);
+  color: var(--amber-800);
+}
+
+.saved-sentence-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.saved-time {
+  font-size: 0.68rem;
+  color: var(--ink-faint);
+  margin-right: 2px;
+}
+
+.btn-speak-mini-danger {
+  border-color: var(--rose-200);
+  color: var(--rose-600);
+}
+
+.btn-speak-mini-danger:hover {
+  border-color: var(--rose-600);
+  background: var(--rose-50);
+  color: var(--rose-700);
+}
+
+.saved-sentence-text {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.6;
+}
+
+.saved-tips-list {
+  margin-top: 6px;
+  font-size: 0.75rem;
+}
+
 /* List mode collapsible toggle for context */
 .list-context-toggle {
   margin-top: 12px;
@@ -1644,5 +1932,9 @@ mark.term-mark {
   .nav-btn {
     padding: 10px 12px;
     font-size: 0.8rem;
+  }
+
+  .etymology-grid {
+    grid-template-columns: 1fr;
   }
 }

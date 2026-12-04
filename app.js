@@ -12,6 +12,8 @@
     TTS_CONFIG: "danci_tts_config_v1",
     DAILY_SESSION: "danci_daily_session_v1",
     SENTENCE_TRANS_CACHE: "danci_sentence_trans_cache_v1",
+    ETYMOLOGY_CACHE: "danci_etymology_cache_v1",
+    CUSTOM_SENTENCES: "danci_custom_sentences_v1",
   };
 
   // --- SVG Icons ---
@@ -21,6 +23,8 @@
     checkCircle: `<svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>`,
     eyeOff: `<path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88"/>`,
     eyeOn: `<path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>`,
+    sparkles: `<svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z"/></svg>`,
+    pen: `<svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/></svg>`,
   };
 
   // --- State ---
@@ -36,6 +40,7 @@
       openaiApiKey: "",
       openaiModel: "gpt-4o-mini-tts",
       openaiVoice: "nova",
+      openaiChatModel: "gpt-4o-mini",
     }),
     title: window.FALLBACK_SHEET_TITLE || "《Business Thinking for Designers》错题词汇与搭配记忆本",
     words: [],
@@ -72,6 +77,15 @@
     itemCheckResults: {}, // { [key]: { isCorrect, userInput, overridden } }
     itemExpandedListContext: {}, // { [key]: boolean }
     shadowResults: {}, // { [key]: { status, message, passed } }
+    etymologyCollapsed: {}, // { [key]: boolean }
+    etymologyLoading: {}, // { [key]: boolean }
+    etymologyCache: {
+      ...(window.WORD_ETYMOLOGY || {}),
+      ...loadJSON(STORAGE_KEYS.ETYMOLOGY_CACHE, {}),
+    },
+    customSentences: loadJSON(STORAGE_KEYS.CUSTOM_SENTENCES, {}), // { [key]: Array<{ id, text, createdAt, analysis, aiCritique, aiLoading }> }
+    customSentenceDrafts: {}, // { [key]: string }
+    customSentenceHints: {}, // { [key]: string }
     sentenceTransCache: {
       ...(window.SENTENCE_TRANSLATIONS || {}),
       ...loadJSON(STORAGE_KEYS.SENTENCE_TRANS_CACHE, {}),
@@ -144,9 +158,10 @@
     settingsForm: document.getElementById("settings-form"),
     selectTtsEngine: document.getElementById("select-tts-engine"),
     ttsEngineDesc: document.getElementById("tts-engine-desc"),
-    openaiConfigBox: document.getElementById("openai-config-box"),
+    openaiTtsBox: document.getElementById("openai-tts-box"),
     inputOpenaiBase: document.getElementById("input-openai-base"),
     inputOpenaiKey: document.getElementById("input-openai-key"),
+    inputOpenaiChatModel: document.getElementById("input-openai-chat-model"),
     selectOpenaiModel: document.getElementById("select-openai-model"),
     selectOpenaiVoice: document.getElementById("select-openai-voice"),
     btnTestVoice: document.getElementById("btn-test-voice"),
@@ -212,12 +227,20 @@
   }
 
   // --- Highlight term in sentence / IELTS example ---
+  function stripTermAnnotations(term) {
+    return String(term || "")
+      .replace(/（[^）]*）/g, "")
+      .replace(/\([^)]*\)/g, "")
+      .trim();
+  }
+
   function highlightTerm(text, term) {
     if (!text) return "";
     const safe = escapeHTML(text);
-    if (!term) return safe;
+    const bareTerm = stripTermAnnotations(term);
+    if (!bareTerm) return safe;
 
-    const cleaned = term.replace(/\[[^\]]+\]/g, "___WILD___").trim();
+    const cleaned = bareTerm.replace(/\[[^\]]+\]/g, "___WILD___").trim();
     const parts = cleaned
       .split("___WILD___")
       .map((p) => p.trim())
@@ -956,6 +979,7 @@
       const translation = r[1] || "";
       const sentence = r[2] || "";
       const tip = r[3] || "";
+      const etymologyNote = r[4] || "";
 
       if (word && translation) {
         const key = wordKey(word);
@@ -968,6 +992,7 @@
             translation,
             sentence,
             tip,
+            etymologyNote,
           });
         }
       }
@@ -1078,7 +1103,8 @@
           prev.translation !== w.translation ||
           prev.sentence !== w.sentence ||
           prev.tip !== w.tip ||
-          prev.word !== w.word
+          prev.word !== w.word ||
+          (prev.etymologyNote || "") !== (w.etymologyNote || "")
         ) {
           updatedCount++;
         }
@@ -1199,6 +1225,8 @@
       sentenceImitateOverrides: state.sentenceImitateOverrides,
       sentenceImitateInputs: state.sentenceImitateInputs,
       sentenceImitateResults: state.sentenceImitateResults,
+      etymologyCollapsed: state.etymologyCollapsed,
+      customSentenceDrafts: state.customSentenceDrafts,
     });
   }
 
@@ -1244,6 +1272,14 @@
         saved.sentenceImitateResults && typeof saved.sentenceImitateResults === "object"
           ? saved.sentenceImitateResults
           : {};
+      state.etymologyCollapsed =
+        saved.etymologyCollapsed && typeof saved.etymologyCollapsed === "object"
+          ? saved.etymologyCollapsed
+          : {};
+      state.customSentenceDrafts =
+        saved.customSentenceDrafts && typeof saved.customSentenceDrafts === "object"
+          ? saved.customSentenceDrafts
+          : {};
       restorePositionFromKey();
       return false;
     }
@@ -1261,6 +1297,8 @@
     state.sentenceImitateOverrides = {};
     state.sentenceImitateInputs = {};
     state.sentenceImitateResults = {};
+    state.etymologyCollapsed = {};
+    state.customSentenceDrafts = {};
     state.orderMode = prevMode;
 
     if (prevMode === "weighted" && state.words.length > 0) {
@@ -1547,8 +1585,9 @@
     const cfg = state.ttsConfig || {};
     const apiKey = (cfg.openaiApiKey || "").trim();
     const baseUrl = (cfg.openaiBaseUrl || "https://api.openai.com/v1").trim().replace(/\/+$/, "");
+    const chatModel = (cfg.openaiChatModel || "gpt-4o-mini").trim() || "gpt-4o-mini";
     if (!apiKey) {
-      showToast("如需 AI 深度批改，请先在右上角设置中填写 OpenAI API Key");
+      showToast("如需 AI 深度批改，请先在右上角设置中填写 API Key");
       return;
     }
 
@@ -1563,7 +1602,7 @@
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model: "gpt-4o-mini",
+          model: chatModel,
           temperature: 0.3,
           messages: [
             {
@@ -1593,6 +1632,393 @@
     } finally {
       resObj.aiLoading = false;
       saveDailySession();
+      renderCurrentView();
+    }
+  }
+
+  // --- Etymology, Core Domain, Native Intuition & Memory Helpers ---
+  function normalizeEtymologyKey(rawKey) {
+    return String(rawKey || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+      .replace(/\s+/g, " ");
+  }
+
+  function getWordEtymology(w) {
+    const k1 = w.key;
+    const k2 = normalizeEtymologyKey(w.word);
+    const k3 = normalizeEtymologyKey(stripTermAnnotations(w.word));
+    const builtIn = window.WORD_ETYMOLOGY || {};
+    const entry =
+      state.etymologyCache[k1] ||
+      state.etymologyCache[k2] ||
+      state.etymologyCache[k3] ||
+      builtIn[k1] ||
+      builtIn[k2] ||
+      builtIn[k3] ||
+      null;
+
+    if (entry) {
+      return { ...entry, source: entry.source || "built-in" };
+    }
+    if (w.etymologyNote) {
+      return {
+        etymology: w.etymologyNote,
+        originIndustry: "来自 Google 表格自定义词源/助记备注。",
+        nativeIntuition: "结合上方语境例句体会在真实句子中的用法。",
+        memoryHook: w.etymologyNote,
+        source: "sheet",
+      };
+    }
+    return null;
+  }
+
+  function analyzeWordRootsLocal(wordText) {
+    const bare = stripTermAnnotations(wordText);
+    const prefixes = [
+      ["over-", /^over/i, "在上方/过度/压倒"],
+      ["under-", /^under/i, "在下方/不足"],
+      ["re-", /^re/i, "回/再一次"],
+      ["in-/im-", /^(in|im)/i, "向内/融入/否定"],
+      ["ex-/ef-", /^(ex|ef)/i, "向外/超出"],
+      ["pro-", /^pro/i, "向前/提前"],
+      ["sub-", /^sub/i, "在下面/次级"],
+      ["trans-", /^trans/i, "跨越/转变"],
+      ["multi-", /^multi/i, "多/跨多方"],
+      ["en-", /^en/i, "使成为/置于……中"],
+    ];
+    const hits = [];
+    for (const tok of bare.replace(/\[[^\]]+\]/g, "").split(/[\s-]+/)) {
+      if (tok.length < 4) continue;
+      for (const [label, re, meaning] of prefixes) {
+        if (re.test(tok)) {
+          hits.push(`${tok} 含前缀 ${label}（${meaning}）`);
+          break;
+        }
+      }
+    }
+    return hits.length
+      ? `结构线索：${hits.slice(0, 2).join("；")}。`
+      : "这是表格同步的新词条，可点击右上角「AI 生成词源助记」或「词典溯源」自动补充完整词源、最初行业与母语者用法。";
+  }
+
+  async function requestWordEtymology(w) {
+    if (!w || state.etymologyLoading[w.key]) return;
+    const cfg = state.ttsConfig || {};
+    const apiKey = (cfg.openaiApiKey || "").trim();
+    const baseUrl = (cfg.openaiBaseUrl || "https://api.openai.com/v1").trim().replace(/\/+$/, "");
+    const chatModel = (cfg.openaiChatModel || "gpt-4o-mini").trim() || "gpt-4o-mini";
+
+    state.etymologyLoading[w.key] = true;
+    renderCurrentView();
+
+    try {
+      if (apiKey) {
+        const resp = await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: chatModel,
+            temperature: 0.4,
+            messages: [
+              {
+                role: "system",
+                content:
+                  '你是一位精通英语词源学与二语习得的双语导师。请严格只输出一个合法 JSON 对象（不要 markdown 代码块），包含 4 个中文字符串字段：{"originIndustry":"最初最核心的行业或物理起源场景（1-2句）","etymology":"词源与词根词缀拆解（1-2句）","nativeIntuition":"英语母语者看到这个词时的第一脑海画面、语域与真实用法习惯（2句内）","memoryHook":"一眼记住的画面联想或拆词记忆法（1句）"}。',
+              },
+              {
+                role: "user",
+                content: `词汇/搭配：${w.word}\n参考释义：${w.translation}\n原句：${w.sentence || "无"}`,
+              },
+            ],
+          }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        const raw =
+          data &&
+          data.choices &&
+          data.choices[0] &&
+          data.choices[0].message &&
+          data.choices[0].message.content;
+        if (!raw) throw new Error("未返回词源内容");
+        const jsonText = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+        const parsed = JSON.parse(jsonText);
+        const entry = {
+          originIndustry: String(parsed.originIndustry || "").trim(),
+          etymology: String(parsed.etymology || "").trim(),
+          nativeIntuition: String(parsed.nativeIntuition || "").trim(),
+          memoryHook: String(parsed.memoryHook || "").trim(),
+          source: "ai",
+        };
+        state.etymologyCache[w.key] = entry;
+        const customCache = loadJSON(STORAGE_KEYS.ETYMOLOGY_CACHE, {});
+        customCache[w.key] = entry;
+        saveJSON(STORAGE_KEYS.ETYMOLOGY_CACHE, customCache);
+        showToast("已生成并缓存词源与母语思维解析");
+      } else {
+        // Free fallback: query DictionaryAPI for headword definition/origin
+        const headWord = stripTermAnnotations(w.word)
+          .replace(/\[[^\]]+\]/g, "")
+          .trim()
+          .split(/\s+/)[0]
+          .replace(/[^a-zA-Z-]/g, "");
+        if (!headWord) {
+          showToast("请先在右上角设置中填写 API Key 以使用 AI 生成词源");
+          return;
+        }
+        const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(headWord)}`);
+        if (!res.ok) {
+          showToast("未查到免费词典溯源，建议在设置中填写 API Key 使用 AI 深度解析");
+          return;
+        }
+        const dictData = await res.json();
+        const first = Array.isArray(dictData) ? dictData[0] : null;
+        const defs = [];
+        if (first && Array.isArray(first.meanings)) {
+          for (const m of first.meanings.slice(0, 2)) {
+            const d = m.definitions && m.definitions[0] && m.definitions[0].definition;
+            if (d) defs.push(`[${m.partOfSpeech}] ${d}`);
+          }
+        }
+        const entry = {
+          originIndustry: first && first.origin ? first.origin : `词典核心词元「${headWord}」的本义延展（可填 API Key 获取中文行业故事）。`,
+          etymology: analyzeWordRootsLocal(w.word),
+          nativeIntuition: defs.length ? `英英释义参考：${defs.join(" | ")}` : "请结合上方英文例句观察母语者语境。",
+          memoryHook: `先记住核心英文意象，再对应中文「${w.translation}」。`,
+          source: "dict",
+        };
+        state.etymologyCache[w.key] = entry;
+        const customCache = loadJSON(STORAGE_KEYS.ETYMOLOGY_CACHE, {});
+        customCache[w.key] = entry;
+        saveJSON(STORAGE_KEYS.ETYMOLOGY_CACHE, customCache);
+        showToast("已获取在线词典释义与词根提示");
+      }
+    } catch (err) {
+      console.error("Etymology fetch failed:", err);
+      showToast(`生成词源失败：${err.message}`);
+    } finally {
+      state.etymologyLoading[w.key] = false;
+      renderCurrentView();
+    }
+  }
+
+  // --- Custom Sentence Making (自主造句练习) ---
+  const SENTENCE_SCENE_HINTS = {
+    work: {
+      label: "职场 / 商业",
+      hint: "试着把该词用在「项目推进、团队沟通、产品决策或商业价值」的句子里。",
+    },
+    ielts: {
+      label: "雅思写作",
+      hint: "试着围绕「教育、环保、科技影响、政府政策或工作生活」写一句论证句。",
+    },
+    daily: {
+      label: "日常口语",
+      hint: "试着聊聊「你自己的学习经历、朋友对话或一次真实决定」。",
+    },
+  };
+
+  function buildTargetPatternHint(wordText) {
+    const raw = String(wordText || "").trim();
+    if (/\[sb\]|\[sth\]|\[doing sth\]|\[A\]|\[B\]/i.test(raw)) {
+      return raw
+        .replace(/\[sb\]/gi, "某人")
+        .replace(/\[doing sth\]/gi, "做某事(doing)")
+        .replace(/\[sth\]/gi, "某事/物")
+        .replace(/\[A\]/g, "A")
+        .replace(/\[B\]/g, "B");
+    }
+    return stripTermAnnotations(raw);
+  }
+
+  function buildInflectionVariants(token) {
+    const t = token.toLowerCase();
+    const forms = new Set([t]);
+    const addAll = (...items) => items.forEach((item) => forms.add(item));
+
+    if (t.endsWith("s") && t.length > 3) forms.add(t.slice(0, -1));
+    if (t.endsWith("es") && t.length > 4) forms.add(t.slice(0, -2));
+    if (t.endsWith("ed") && t.length > 4) {
+      addAll(t.slice(0, -2), t.slice(0, -1));
+    }
+    if (t.endsWith("ing") && t.length > 5) {
+      const stem = t.slice(0, -3);
+      addAll(stem, stem + "e");
+      if (stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2]) {
+        forms.add(stem.slice(0, -1));
+      }
+    }
+    if (!t.endsWith("s")) addAll(t + "s", t + "es");
+    if (!t.endsWith("ed")) addAll(t + "ed", t + "d");
+    if (!t.endsWith("ing")) {
+      forms.add(t + "ing");
+      if (t.endsWith("e") && t.length > 2) forms.add(t.slice(0, -1) + "ing");
+    }
+    if (t === "has") addAll("have", "had", "'ve");
+    if (t === "is" || t === "are" || t === "be") addAll("be", "is", "are", "was", "were", "been", "'m", "'re", "'s");
+    if (t === "make" || t === "made") addAll("make", "makes", "making", "made");
+    if (t === "stick") addAll("stick", "sticks", "sticking", "stuck");
+    if (t === "show") addAll("show", "shows", "showing", "showed", "shown");
+    if (t === "take") addAll("take", "takes", "taking", "took", "taken");
+    if (t === "give") addAll("give", "gives", "giving", "gave", "given");
+    if (t === "their") addAll("my", "your", "his", "her", "our", "its", "their");
+    return [...forms].map((f) => escapeRegex(f));
+  }
+
+  function matchTargetTermInSentence(userEn, targetTerm) {
+    const bare = stripTermAnnotations(targetTerm)
+      .replace(/[\u2018\u2019]/g, "'")
+      .trim();
+    const uClean = String(userEn || "").replace(/[\u2018\u2019]/g, "'");
+    if (!bare || !uClean) return false;
+
+    if (/^be it a,\s*b,\s*or c$/i.test(bare)) {
+      return /\bbe\s+it\b[\s\S]+\bor\b/i.test(uClean);
+    }
+
+    const segments = bare
+      .replace(/\[[^\]]+\]/g, "___WILD___")
+      .split("___WILD___")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (segments.length === 0) return false;
+
+    const segToRegex = (seg) => {
+      const words = seg.split(/\s+/).filter(Boolean);
+      return words
+        .map((w) => {
+          if (w.includes("/")) {
+            const alts = w.split("/").map((a) => escapeRegex(a.toLowerCase()));
+            return `(?:${alts.join("|")})`;
+          }
+          const forms = buildInflectionVariants(w);
+          return `(?:${forms.join("|")})`;
+        })
+        .join("\\s+");
+    };
+
+    try {
+      const fullPattern =
+        segments.length === 1
+          ? `\\b${segToRegex(segments[0])}\\b`
+          : segments.map((s) => `\\b${segToRegex(s)}\\b`).join("\\s+(?:\\S+\\s+){0,6}?");
+      return new RegExp(fullPattern, "i").test(uClean);
+    } catch {
+      return uClean.toLowerCase().includes(bare.toLowerCase());
+    }
+  }
+
+  function evaluateCustomSentence(userEn, w) {
+    const raw = String(userEn || "").trim();
+    const words = tokenizeDisplayWords(raw);
+    const wordCount = words.length;
+    const usedTarget = matchTargetTermInSentence(raw, w.word);
+    const tips = [];
+
+    if (usedTarget) {
+      tips.push(`目标搭配：已成功在句子中使用「${w.word}」。`);
+    } else {
+      tips.push(`目标搭配：暂未检测到「${buildTargetPatternHint(w.word)}」，请检查拼写或搭配结构是否完整。`);
+    }
+
+    if (wordCount < 5) {
+      tips.push(`句子完整性：当前仅 ${wordCount} 个词，建议补充主谓宾或场景语境（5 词以上更有助于记忆）。`);
+    }
+    if (raw && /^[a-z]/.test(raw)) {
+      tips.push("书写规范：英文句子首字母建议大写。");
+    }
+    if (raw && !/[.!?]$/.test(raw)) {
+      tips.push("标点规范：句末记得加上句号 .、问号 ? 或感叹号 !。");
+    }
+    if (/\[doing sth\]/i.test(w.word) && /\bwith\s+(to\s+)?[a-z]+\b/i.test(raw)) {
+      const m = raw.match(/\bwith\s+([a-z]+)/i);
+      if (m && m[1] && !m[1].endsWith("ing") && !/^(the|a|an|my|our|their|this|that|some)$/i.test(m[1])) {
+        tips.push(`搭配提醒：该结构通常接动名词（with + doing）或名词短语，核对一下「with ${m[1]}」的词性。`);
+      }
+    }
+    if (/\benable\b/i.test(w.word) && /\benable\b/i.test(raw) && !/\benable\b[\s\S]{1,35}\bto\b/i.test(raw)) {
+      tips.push("搭配提醒：enable 常见句型为 enable somebody to do something，注意不要漏掉不定式 to。");
+    }
+    if (usedTarget && wordCount >= 6 && /^[A-Z]/.test(raw) && /[.!?]$/.test(raw)) {
+      tips.push("整体表现：句子结构完整、拼写规范！可以点「朗读」听一遍语感，或点「AI 润色批改」进一步升级地道度。");
+    }
+
+    return { usedTarget, wordCount, tips };
+  }
+
+  function saveCustomSentences() {
+    saveJSON(STORAGE_KEYS.CUSTOM_SENTENCES, state.customSentences);
+  }
+
+  function formatSentenceDate(ts) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  async function requestAiCustomSentenceCritique(w, sentenceId) {
+    const list = state.customSentences[w.key] || [];
+    const item = list.find((s) => s.id === sentenceId);
+    if (!item || item.aiLoading) return;
+
+    const cfg = state.ttsConfig || {};
+    const apiKey = (cfg.openaiApiKey || "").trim();
+    const baseUrl = (cfg.openaiBaseUrl || "https://api.openai.com/v1").trim().replace(/\/+$/, "");
+    const chatModel = (cfg.openaiChatModel || "gpt-4o-mini").trim() || "gpt-4o-mini";
+    if (!apiKey) {
+      showToast("如需 AI 润色批改，请先在右上角设置中填写 API Key");
+      return;
+    }
+
+    item.aiLoading = true;
+    renderCurrentView();
+
+    try {
+      const resp = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: chatModel,
+          temperature: 0.3,
+          messages: [
+            {
+              role: "system",
+              content:
+                "你是一位耐心的英语母语写作教练。请用中文在 4 行内点评学生用目标词汇自造的句子：1) 语法与搭配是否正确、用词是否符合母语者语域；2) 给出 1 个更自然地道的母语者升级改写句；3) 简短鼓励。",
+            },
+            {
+              role: "user",
+              content: `目标词汇/搭配：${w.word}（释义：${w.translation}）\n学生造句：${item.text}`,
+            },
+          ],
+        }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const content =
+        data &&
+        data.choices &&
+        data.choices[0] &&
+        data.choices[0].message &&
+        data.choices[0].message.content;
+      item.aiCritique = content ? content.trim() : "未获取到 AI 润色内容";
+      saveCustomSentences();
+    } catch (err) {
+      console.error("AI sentence critique failed:", err);
+      showToast(`AI 润色失败：${err.message}`);
+    } finally {
+      item.aiLoading = false;
+      saveCustomSentences();
       renderCurrentView();
     }
   }
@@ -1841,114 +2267,291 @@
       `;
     };
 
-    const contextHTML =
-      w.sentence || w.tip
+    const etymologyEntry = getWordEtymology(w);
+    const etymologyCollapsed = Boolean(state.etymologyCollapsed[w.key]);
+    const etymologyLoading = Boolean(state.etymologyLoading[w.key]);
+    const hasOpenaiKey = Boolean(state.ttsConfig && (state.ttsConfig.openaiApiKey || "").trim());
+    const etySourceLabel = etymologyEntry
+      ? etymologyEntry.source === "built-in"
+        ? "精编词源"
+        : etymologyEntry.source === "ai"
+        ? "AI 解析"
+        : etymologyEntry.source === "sheet"
+        ? "表格备注"
+        : "词典溯源"
+      : "结构速析";
+
+    const buildEtymologyHTML = () => {
+      const genBtnHTML =
+        !etymologyEntry || etymologyEntry.source === "dict"
+          ? `<button type="button" class="btn-speak-mini btn-speak-mini-amber" data-action="generate-etymology" ${
+              etymologyLoading ? "disabled" : ""
+            }>${ICONS.sparkles}<span>${
+              etymologyLoading ? "解析中…" : hasOpenaiKey ? "AI 生成词源" : "词典溯源"
+            }</span></button>`
+          : "";
+
+      const bodyHTML = etymologyCollapsed
+        ? ""
+        : etymologyEntry
         ? `
-        ${
-          !isCardMode
-            ? `<button type="button" class="list-context-toggle" data-action="toggle-list-context">${
-                showContext ? "▾ 收起原句与雅思例句" : "▸ 展开原句与雅思例句"
-              }</button>`
-            : ""
-        }
-        ${
-          showContext
-            ? `
-          <div class="context-section">
-            ${
-              w.sentence
-                ? `
-              <div class="context-box context-box-source">
-                <div class="context-box-head">
-                  <span class="context-label-source">原书语境例句</span>
+          <div class="etymology-grid">
+            <div class="ety-item">
+              <span class="ety-tag ety-tag-domain">最初核心行业</span>
+              <p class="ety-text">${escapeHTML(etymologyEntry.originIndustry)}</p>
+            </div>
+            <div class="ety-item">
+              <span class="ety-tag ety-tag-root">词源拆解</span>
+              <p class="ety-text">${escapeHTML(etymologyEntry.etymology)}</p>
+            </div>
+            <div class="ety-item">
+              <span class="ety-tag ety-tag-native">母语者理解与用法</span>
+              <p class="ety-text">${escapeHTML(etymologyEntry.nativeIntuition)}</p>
+            </div>
+            <div class="ety-item ety-item-hook">
+              <span class="ety-tag ety-tag-hook">记忆方法</span>
+              <p class="ety-text">${escapeHTML(etymologyEntry.memoryHook)}</p>
+            </div>
+          </div>
+        `
+        : `
+          <div class="etymology-fallback">
+            <p class="ety-text">${escapeHTML(analyzeWordRootsLocal(w.word))}</p>
+          </div>
+        `;
+
+      return `
+        <div class="context-box context-box-etymology">
+          <div class="context-box-head">
+            <div class="ety-title-wrap">
+              <span class="context-label-etymology">词源与母语者思维记忆</span>
+              <span class="ety-source-badge">${etySourceLabel}</span>
+            </div>
+            <div class="context-head-actions">
+              ${genBtnHTML}
+              <button type="button" class="btn-speak-mini" data-action="toggle-etymology">
+                <span>${etymologyCollapsed ? "展开" : "收起"}</span>
+              </button>
+            </div>
+          </div>
+          ${bodyHTML}
+        </div>
+      `;
+    };
+
+    const buildSentenceMakerHTML = () => {
+      const savedList = Array.isArray(state.customSentences[w.key]) ? state.customSentences[w.key] : [];
+      const draft = state.customSentenceDrafts[w.key] || "";
+      const activeScene = state.customSentenceHints[w.key] || "";
+      const sceneObj = activeScene ? SENTENCE_SCENE_HINTS[activeScene] : null;
+      const patternHint = buildTargetPatternHint(w.word);
+
+      const sceneChipsHTML = Object.entries(SENTENCE_SCENE_HINTS)
+        .map(
+          ([sceneKey, cfg]) => `
+          <button type="button" class="scene-chip ${activeScene === sceneKey ? "is-active" : ""}" data-action="toggle-scene-hint" data-scene="${sceneKey}">
+            ${escapeHTML(cfg.label)}
+          </button>
+        `
+        )
+        .join("");
+
+      const savedHTML = savedList.length
+        ? `
+          <div class="saved-sentences-list">
+            ${savedList
+              .map((item) => {
+                const a = item.analysis || { usedTarget: false, wordCount: 0, tips: [] };
+                return `
+                  <div class="saved-sentence-item ${a.usedTarget ? "is-valid" : "is-warn"}">
+                    <div class="saved-sentence-top">
+                      <span class="saved-status-pill ${a.usedTarget ? "ok" : "warn"}">
+                        ${a.usedTarget ? "✓ 已用上目标表达" : "⚠ 建议补充完整目标搭配"} · ${a.wordCount} 词
+                      </span>
+                      <div class="saved-sentence-actions">
+                        <span class="saved-time">${escapeHTML(formatSentenceDate(item.createdAt))}</span>
+                        <button type="button" class="btn-speak-mini" data-action="speak-saved-sentence" data-sentence-id="${escapeHTML(item.id)}" title="朗读你的造句">
+                          ${ICONS.speaker}
+                          <span>朗读</span>
+                        </button>
+                        <button type="button" class="btn-speak-mini btn-speak-mini-indigo" data-action="ai-critique-custom" data-sentence-id="${escapeHTML(item.id)}" ${
+                          item.aiLoading ? "disabled" : ""
+                        }>
+                          ${ICONS.sparkles}
+                          <span>${item.aiLoading ? "批改中…" : item.aiCritique ? "重新润色" : "AI 润色"}</span>
+                        </button>
+                        <button type="button" class="btn-speak-mini btn-speak-mini-danger" data-action="delete-saved-sentence" data-sentence-id="${escapeHTML(item.id)}">
+                          <span>删除</span>
+                        </button>
+                      </div>
+                    </div>
+                    <p class="saved-sentence-text">${highlightTerm(item.text, w.word)}</p>
+                    ${
+                      Array.isArray(a.tips) && a.tips.length > 0
+                        ? `<ul class="analysis-list saved-tips-list">${a.tips.map((t) => `<li>${escapeHTML(t)}</li>`).join("")}</ul>`
+                        : ""
+                    }
+                    ${
+                      item.aiCritique
+                        ? `<div class="analysis-ai-box"><strong>AI 母语教练点评：</strong>\n${escapeHTML(item.aiCritique)}</div>`
+                        : ""
+                    }
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        `
+        : "";
+
+      return `
+        <div class="context-box context-box-maker">
+          <div class="context-box-head">
+            <div class="ety-title-wrap">
+              <span class="context-label-maker">${ICONS.pen}<span>自主造句练习</span></span>
+              ${savedList.length > 0 ? `<span class="maker-count-badge">已造 ${savedList.length} 句</span>` : ""}
+            </div>
+            <div class="scene-chips-row">
+              <span class="scene-label">灵感场景:</span>
+              ${sceneChipsHTML}
+            </div>
+          </div>
+          <p class="maker-pattern-hint">
+            目标搭配：<code>${escapeHTML(patternHint)}</code>
+            ${sceneObj ? ` · <span class="maker-scene-tip">${escapeHTML(sceneObj.hint)}</span>` : ""}
+          </p>
+          <form class="imitate-form" data-action="make-sentence-form">
+            <textarea
+              class="imitate-textarea make-sentence-textarea"
+              name="customSentence"
+              placeholder="用「${escapeHTML(w.word)}」写一句属于你自己的英文句子（例如结合工作、生活或雅思话题）…"
+            >${escapeHTML(draft)}</textarea>
+            <div class="imitate-actions">
+              <span class="imitate-tip-hint">Ctrl+Enter 检查并保存（长期保留在本地）</span>
+              <div class="imitate-btns">
+                <button type="button" class="btn-secondary btn-sm" data-action="speak-custom-draft">试听这句</button>
+                <button type="submit" class="btn-primary btn-sm">检查并保存造句</button>
+              </div>
+            </div>
+          </form>
+          ${savedHTML}
+        </div>
+      `;
+    };
+
+    const savedSentenceCount = Array.isArray(state.customSentences[w.key])
+      ? state.customSentences[w.key].length
+      : 0;
+
+    const contextHTML = `
+      ${
+        !isCardMode
+          ? `<button type="button" class="list-context-toggle" data-action="toggle-list-context">${
+              showContext
+                ? "▾ 收起词源助记、例句与造句"
+                : `▸ 展开词源助记、例句与造句${savedSentenceCount > 0 ? `（已造 ${savedSentenceCount} 句）` : ""}`
+            }</button>`
+          : ""
+      }
+      ${
+        showContext
+          ? `
+        <div class="context-section">
+          ${buildEtymologyHTML()}
+          ${
+            w.sentence
+              ? `
+            <div class="context-box context-box-source">
+              <div class="context-box-head">
+                <span class="context-label-source">原书语境例句</span>
+                <div class="context-head-actions">
+                  <button type="button" class="btn-speak-mini ${imitateSrc ? "is-on" : ""}" data-action="toggle-src-imitate" title="隐藏英文，看中文仿写英文句子">
+                    <span>${imitateSrc ? "显示英文" : "仿写英文"}</span>
+                  </button>
+                  ${
+                    !imitateSrc
+                      ? `<button type="button" class="btn-speak-mini" data-action="toggle-src-trans" title="切换显示或隐藏原句中文翻译">
+                          <span>${showSrcTrans ? "隐藏句意" : "显示句意"}</span>
+                        </button>`
+                      : ""
+                  }
+                  <button type="button" class="btn-speak-mini" data-action="speak-sentence" title="朗读整句跟读（再点一次可停止）">
+                    ${ICONS.speaker}
+                    <span>朗读原句</span>
+                  </button>
+                </div>
+              </div>
+              ${
+                imitateSrc
+                  ? buildImitateBody("src", srcTransText, w.sentence, "正在自动翻译原句…")
+                  : `
+                    <p class="context-text">${highlightTerm(w.sentence, w.word)}</p>
+                    ${
+                      showSrcTrans
+                        ? `<p class="sentence-trans ${srcTransText ? "" : "sentence-trans-loading"}">${
+                            srcTransText ? escapeHTML(srcTransText) : "正在自动翻译原句…"
+                          }</p>`
+                        : ""
+                    }
+                  `
+              }
+            </div>
+          `
+              : ""
+          }
+          ${
+            w.tip
+              ? `
+            <div class="context-box context-box-ielts">
+              <div class="context-box-head">
+                <span class="context-label-ielts">${escapeHTML(ielts.tag)}</span>
+                ${
+                  ielts.speakable
+                    ? `
                   <div class="context-head-actions">
-                    <button type="button" class="btn-speak-mini ${imitateSrc ? "is-on" : ""}" data-action="toggle-src-imitate" title="隐藏英文，看中文仿写英文句子">
-                      <span>${imitateSrc ? "显示英文" : "仿写英文"}</span>
+                    <button type="button" class="btn-speak-mini btn-speak-mini-indigo ${imitateIelts ? "is-on" : ""}" data-action="toggle-ielts-imitate" title="隐藏英文，看中文仿写雅思例句">
+                      <span>${imitateIelts ? "显示英文" : "仿写英文"}</span>
                     </button>
                     ${
-                      !imitateSrc
-                        ? `<button type="button" class="btn-speak-mini" data-action="toggle-src-trans" title="切换显示或隐藏原句中文翻译">
-                            <span>${showSrcTrans ? "隐藏句意" : "显示句意"}</span>
+                      !imitateIelts
+                        ? `<button type="button" class="btn-speak-mini btn-speak-mini-indigo" data-action="toggle-ielts-trans" title="切换显示或隐藏例句中文翻译">
+                            <span>${showIeltsTrans ? "隐藏句意" : "显示句意"}</span>
                           </button>`
                         : ""
                     }
-                    <button type="button" class="btn-speak-mini" data-action="speak-sentence" title="朗读整句跟读（再点一次可停止）">
+                    <button type="button" class="btn-speak-mini btn-speak-mini-indigo" data-action="speak-ielts" title="朗读雅思仿写例句（再点一次可停止）">
                       ${ICONS.speaker}
-                      <span>朗读原句</span>
+                      <span>朗读例句</span>
                     </button>
                   </div>
-                </div>
-                ${
-                  imitateSrc
-                    ? buildImitateBody("src", srcTransText, w.sentence, "正在自动翻译原句…")
-                    : `
-                      <p class="context-text">${highlightTerm(w.sentence, w.word)}</p>
-                      ${
-                        showSrcTrans
-                          ? `<p class="sentence-trans ${srcTransText ? "" : "sentence-trans-loading"}">${
-                              srcTransText ? escapeHTML(srcTransText) : "正在自动翻译原句…"
-                            }</p>`
-                          : ""
-                      }
-                    `
+                `
+                    : ""
                 }
               </div>
-            `
-                : ""
-            }
-            ${
-              w.tip
-                ? `
-              <div class="context-box context-box-ielts">
-                <div class="context-box-head">
-                  <span class="context-label-ielts">${escapeHTML(ielts.tag)}</span>
-                  ${
-                    ielts.speakable
-                      ? `
-                    <div class="context-head-actions">
-                      <button type="button" class="btn-speak-mini btn-speak-mini-indigo ${imitateIelts ? "is-on" : ""}" data-action="toggle-ielts-imitate" title="隐藏英文，看中文仿写雅思例句">
-                        <span>${imitateIelts ? "显示英文" : "仿写英文"}</span>
-                      </button>
-                      ${
-                        !imitateIelts
-                          ? `<button type="button" class="btn-speak-mini btn-speak-mini-indigo" data-action="toggle-ielts-trans" title="切换显示或隐藏例句中文翻译">
-                              <span>${showIeltsTrans ? "隐藏句意" : "显示句意"}</span>
-                            </button>`
-                          : ""
-                      }
-                      <button type="button" class="btn-speak-mini btn-speak-mini-indigo" data-action="speak-ielts" title="朗读雅思仿写例句（再点一次可停止）">
-                        ${ICONS.speaker}
-                        <span>朗读例句</span>
-                      </button>
-                    </div>
+              ${
+                ielts.speakable && imitateIelts
+                  ? buildImitateBody("ielts", ieltsTransText, ielts.speakable, "正在自动翻译例句…")
+                  : `
+                    <p class="context-text">${highlightTerm(ielts.body, w.word)}</p>
+                    ${
+                      ielts.speakable && showIeltsTrans
+                        ? `<p class="sentence-trans ${ieltsTransText ? "" : "sentence-trans-loading"}">${
+                            ieltsTransText ? escapeHTML(ieltsTransText) : "正在自动翻译例句…"
+                          }</p>`
+                        : ""
+                    }
                   `
-                      : ""
-                  }
-                </div>
-                ${
-                  ielts.speakable && imitateIelts
-                    ? buildImitateBody("ielts", ieltsTransText, ielts.speakable, "正在自动翻译例句…")
-                    : `
-                      <p class="context-text">${highlightTerm(ielts.body, w.word)}</p>
-                      ${
-                        ielts.speakable && showIeltsTrans
-                          ? `<p class="sentence-trans ${ieltsTransText ? "" : "sentence-trans-loading"}">${
-                              ieltsTransText ? escapeHTML(ieltsTransText) : "正在自动翻译例句…"
-                            }</p>`
-                          : ""
-                      }
-                    `
-                }
-              </div>
-            `
-                : ""
-            }
-          </div>
-        `
-            : ""
-        }
+              }
+            </div>
+          `
+              : ""
+          }
+          ${buildSentenceMakerHTML()}
+        </div>
       `
-        : "";
+          : ""
+      }
+    `;
 
     let freqBadgeHTML = "";
     if (state.orderMode === "weighted") {
@@ -2207,6 +2810,40 @@
     } else if (action === "clear-shadow") {
       delete state.shadowResults[key];
       renderCurrentView();
+    } else if (action === "toggle-etymology") {
+      state.etymologyCollapsed[key] = !state.etymologyCollapsed[key];
+      saveDailySession();
+      renderCurrentView();
+    } else if (action === "generate-etymology") {
+      requestWordEtymology(w);
+    } else if (action === "toggle-scene-hint") {
+      const scene = actionEl.dataset.scene || "";
+      state.customSentenceHints[key] = state.customSentenceHints[key] === scene ? "" : scene;
+      renderCurrentView();
+    } else if (action === "speak-custom-draft") {
+      const draft = (state.customSentenceDrafts[key] || "").trim();
+      if (!draft) {
+        showToast("请先在造句框里输入英文句子");
+        return;
+      }
+      speakText(draft, actionEl, "朗读造句");
+    } else if (action === "speak-saved-sentence") {
+      const sid = actionEl.dataset.sentenceId;
+      const item = (state.customSentences[key] || []).find((s) => s.id === sid);
+      if (item && item.text) {
+        speakText(item.text, actionEl, "朗读造句");
+      }
+    } else if (action === "ai-critique-custom") {
+      const sid = actionEl.dataset.sentenceId;
+      if (sid) requestAiCustomSentenceCritique(w, sid);
+    } else if (action === "delete-saved-sentence") {
+      const sid = actionEl.dataset.sentenceId;
+      const list = state.customSentences[key] || [];
+      state.customSentences[key] = list.filter((s) => s.id !== sid);
+      if (state.customSentences[key].length === 0) delete state.customSentences[key];
+      saveCustomSentences();
+      renderCurrentView();
+      showToast("已删除该造句");
     }
   }
 
@@ -2215,6 +2852,9 @@
     if (!card) return;
     if (e.target.classList.contains("test-input")) {
       state.itemInputs[card.dataset.key] = e.target.value;
+      saveDailySession();
+    } else if (e.target.classList.contains("make-sentence-textarea")) {
+      state.customSentenceDrafts[card.dataset.key] = e.target.value;
       saveDailySession();
     } else if (e.target.classList.contains("imitate-textarea")) {
       const kind = e.target.dataset.imitateKind;
@@ -2226,6 +2866,43 @@
   }
 
   function handleCardSubmit(e) {
+    const makeSentenceForm = e.target.closest('[data-action="make-sentence-form"]');
+    if (makeSentenceForm) {
+      e.preventDefault();
+      const card = makeSentenceForm.closest(".vocab-card");
+      if (!card) return;
+      const key = card.dataset.key;
+      const w = state.words.find((item) => item.key === key);
+      if (!w) return;
+
+      const textarea = makeSentenceForm.querySelector('textarea[name="customSentence"]');
+      const userEn = (textarea ? textarea.value : "").trim();
+      if (!userEn) {
+        showToast("请先写一句包含该词汇或搭配的英文句子");
+        if (textarea) textarea.focus();
+        return;
+      }
+
+      const analysis = evaluateCustomSentence(userEn, w);
+      const entry = {
+        id: `cs_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        text: userEn,
+        createdAt: Date.now(),
+        analysis,
+        aiCritique: "",
+        aiLoading: false,
+      };
+      if (!Array.isArray(state.customSentences[key])) {
+        state.customSentences[key] = [];
+      }
+      state.customSentences[key].unshift(entry);
+      state.customSentenceDrafts[key] = "";
+      saveCustomSentences();
+      saveDailySession();
+      renderCurrentView();
+      showToast(analysis.usedTarget ? "造句已检查并保存！" : "造句已保存，可对照上方搭配提示微调");
+      return;
+    }
     const imitateForm = e.target.closest('[data-action="imitate-form"]');
     if (imitateForm) {
       e.preventDefault();
@@ -2466,14 +3143,16 @@
       container.addEventListener("input", handleCardInput);
       container.addEventListener("submit", handleCardSubmit);
       container.addEventListener("keydown", (e) => {
-        if (
-          e.target.classList.contains("imitate-textarea") &&
-          e.key === "Enter" &&
-          (e.ctrlKey || e.metaKey)
-        ) {
-          e.preventDefault();
-          const form = e.target.closest('form[data-action="imitate-form"]');
-          if (form) form.requestSubmit();
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+          if (e.target.classList.contains("make-sentence-textarea")) {
+            e.preventDefault();
+            const form = e.target.closest('form[data-action="make-sentence-form"]');
+            if (form) form.requestSubmit();
+          } else if (e.target.classList.contains("imitate-textarea")) {
+            e.preventDefault();
+            const form = e.target.closest('form[data-action="imitate-form"]');
+            if (form) form.requestSubmit();
+          }
         }
       });
     });
@@ -2534,7 +3213,7 @@
     // Settings Modal
     const updateTtsEngineFields = () => {
       const eng = els.selectTtsEngine.value;
-      els.openaiConfigBox.hidden = eng !== "openai";
+      els.openaiTtsBox.hidden = eng !== "openai";
       if (eng === "openai") {
         els.ttsEngineDesc.textContent =
           "调用 OpenAI TTS 接口生成播音级真人发音（支持官方或兼容中转接口），音频自动缓存。";
@@ -2551,6 +3230,7 @@
       els.selectTtsEngine.value = state.ttsConfig.engine || "online";
       els.inputOpenaiBase.value = state.ttsConfig.openaiBaseUrl || "https://api.openai.com/v1";
       els.inputOpenaiKey.value = state.ttsConfig.openaiApiKey || "";
+      els.inputOpenaiChatModel.value = state.ttsConfig.openaiChatModel || "gpt-4o-mini";
       els.selectOpenaiModel.value = state.ttsConfig.openaiModel || "gpt-4o-mini-tts";
       els.selectOpenaiVoice.value = state.ttsConfig.openaiVoice || "nova";
       updateTtsEngineFields();
@@ -2607,6 +3287,7 @@
         engine: els.selectTtsEngine.value,
         openaiBaseUrl: els.inputOpenaiBase.value.trim() || "https://api.openai.com/v1",
         openaiApiKey: els.inputOpenaiKey.value.trim(),
+        openaiChatModel: els.inputOpenaiChatModel.value.trim() || "gpt-4o-mini",
         openaiModel: els.selectOpenaiModel.value,
         openaiVoice: els.selectOpenaiVoice.value,
       };
@@ -2662,6 +3343,15 @@
 
     // Restore today's position & filled inputs (or auto-reset if a new day has started)
     loadOrResetDailySession(true);
+
+    // Clear any stale loading flags in persisted custom sentences
+    for (const k of Object.keys(state.customSentences || {})) {
+      if (Array.isArray(state.customSentences[k])) {
+        state.customSentences[k].forEach((s) => {
+          if (s) s.aiLoading = false;
+        });
+      }
+    }
 
     loadVoices();
     if ("speechSynthesis" in window) {
