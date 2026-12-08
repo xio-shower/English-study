@@ -4,6 +4,8 @@
   const DEFAULT_SHEET_ID = "1Ho3WWDmm6kod9JoKVz87UOcsje7fBaWclRo2QbGO9-c";
   const DEFAULT_GID = "0";
 
+  const PIN_ACCESS_CODE = "2020";
+
   const STORAGE_KEYS = {
     CONFIG: "danci_sheet_config_v1",
     CACHE: "danci_vocab_cache_v1",
@@ -14,6 +16,7 @@
     SENTENCE_TRANS_CACHE: "danci_sentence_trans_cache_v1",
     ETYMOLOGY_CACHE: "danci_etymology_cache_v1",
     CUSTOM_SENTENCES: "danci_custom_sentences_v1",
+    PIN_UNLOCKED: "danci_pin_unlocked_v1",
   };
 
   // --- SVG Icons ---
@@ -3481,8 +3484,111 @@
     });
   }
 
+  // --- 4-Digit PIN Access Gate ---
+  function initPinGate() {
+    const gate = document.getElementById("pin-gate");
+    const form = document.getElementById("pin-form");
+    const input = document.getElementById("pin-input");
+    const errorEl = document.getElementById("pin-error");
+    const rememberEl = document.getElementById("pin-remember");
+    const lockBtn = document.getElementById("btn-lock-app");
+    if (!gate || !form || !input) {
+      document.body.classList.remove("is-locked");
+      return;
+    }
+
+    const unlock = (persist) => {
+      document.body.classList.remove("is-locked");
+      gate.hidden = true;
+      if (errorEl) errorEl.hidden = true;
+      input.value = "";
+      try {
+        if (persist) {
+          localStorage.setItem(STORAGE_KEYS.PIN_UNLOCKED, "1");
+        } else {
+          sessionStorage.setItem(STORAGE_KEYS.PIN_UNLOCKED, "1");
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    const lock = () => {
+      try {
+        localStorage.removeItem(STORAGE_KEYS.PIN_UNLOCKED);
+        sessionStorage.removeItem(STORAGE_KEYS.PIN_UNLOCKED);
+      } catch {
+        // ignore
+      }
+      stopSpeaking(true);
+      document.body.classList.add("is-locked");
+      gate.hidden = false;
+      if (errorEl) errorEl.hidden = true;
+      input.value = "";
+      setTimeout(() => input.focus(), 50);
+    };
+
+    const tryVerify = () => {
+      const val = String(input.value || "").replace(/\D/g, "");
+      if (val === PIN_ACCESS_CODE) {
+        unlock(Boolean(rememberEl && rememberEl.checked));
+        return true;
+      }
+      if (errorEl) errorEl.hidden = false;
+      const card = gate.querySelector(".pin-card");
+      if (card) {
+        card.classList.remove("is-shake");
+        void card.offsetWidth;
+        card.classList.add("is-shake");
+      }
+      input.value = "";
+      input.focus();
+      return false;
+    };
+
+    let alreadyUnlocked = false;
+    try {
+      alreadyUnlocked =
+        localStorage.getItem(STORAGE_KEYS.PIN_UNLOCKED) === "1" ||
+        sessionStorage.getItem(STORAGE_KEYS.PIN_UNLOCKED) === "1";
+    } catch {
+      alreadyUnlocked = false;
+    }
+
+    if (alreadyUnlocked) {
+      document.body.classList.remove("is-locked");
+      gate.hidden = true;
+    } else {
+      document.body.classList.add("is-locked");
+      gate.hidden = false;
+      setTimeout(() => input.focus(), 80);
+    }
+
+    input.addEventListener("input", () => {
+      const digits = input.value.replace(/\D/g, "").slice(0, 4);
+      if (input.value !== digits) input.value = digits;
+      if (errorEl) errorEl.hidden = true;
+      if (digits.length === 4) {
+        tryVerify();
+      }
+    });
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      tryVerify();
+    });
+
+    if (lockBtn) {
+      lockBtn.addEventListener("click", () => {
+        lock();
+        showToast("已锁定单词本");
+      });
+    }
+  }
+
   // --- Bootstrap ---
   function init() {
+    initPinGate();
     const cached = loadJSON(STORAGE_KEYS.CACHE, null);
     if (
       cached &&
