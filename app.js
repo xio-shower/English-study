@@ -936,9 +936,13 @@
     }
   }
 
-  function isLocalProxyAvailable() {
-    const host = window.location && window.location.hostname;
-    return host === "127.0.0.1" || host === "localhost";
+  function shouldUseSameOriginProxy() {
+    if (!window.location) return false;
+    const proto = window.location.protocol || "";
+    const host = (window.location.hostname || "").toLowerCase();
+    if (proto !== "http:" && proto !== "https:") return false;
+    if (host.endsWith(".github.io")) return false;
+    return true;
   }
 
   async function callAiChat(messages, temperature = 0.3) {
@@ -957,30 +961,50 @@
       messages,
     });
 
-    const useProxy = isLocalProxyAvailable();
-    const endpoint = useProxy ? "/api/ai/chat/completions" : `${baseUrl}/chat/completions`;
-    const headers = {
+    const useProxy = shouldUseSameOriginProxy();
+    const buildHeaders = (withTarget) => ({
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
-    };
-    if (useProxy) {
-      headers["X-Target-Base"] = baseUrl;
-    }
+      ...(withTarget ? { "X-Target-Base": baseUrl } : {}),
+    });
 
     let resp;
-    try {
-      resp = await fetch(endpoint, {
-        method: "POST",
-        headers,
-        body: payload,
-      });
-    } catch (err) {
-      if (!useProxy) {
+    if (useProxy) {
+      try {
+        resp = await fetch("/api/ai/chat/completions", {
+          method: "POST",
+          headers: buildHeaders(true),
+          body: payload,
+        });
+      } catch {
+        resp = null;
+      }
+      // If hosted on a static-only origin without /api proxy, fall back to direct call
+      if (!resp || resp.status === 404 || resp.status === 405) {
+        try {
+          resp = await fetch(`${baseUrl}/chat/completions`, {
+            method: "POST",
+            headers: buildHeaders(false),
+            body: payload,
+          });
+        } catch {
+          throw new Error(
+            `浏览器跨域拦截（${baseUrl} 未返回 Access-Control-Allow-Origin）。请通过已部署的在线代理链接（Vercel / Cloudflare Pages）或本地服务打开`
+          );
+        }
+      }
+    } else {
+      try {
+        resp = await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: buildHeaders(false),
+          body: payload,
+        });
+      } catch {
         throw new Error(
-          `浏览器跨域拦截（${baseUrl} 未返回 Access-Control-Allow-Origin）。请双击 G:\\danci\\启动单词本.bat 通过本地代理打开，或在设置中改用支持跨域的 API 接口`
+          `浏览器跨域拦截（${baseUrl} 未返回 Access-Control-Allow-Origin）。请通过 Vercel / Cloudflare Pages 在线链接打开`
         );
       }
-      throw err;
     }
 
     if (!resp.ok) {
