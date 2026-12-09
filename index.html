@@ -65,6 +65,10 @@
 
         <!-- 实时学习进度统计与同步状态 -->
         <div class="stats-group">
+          <select id="section-switcher" aria-label="切换学习板块" title="切换单词或课程板块" onchange="if(this.value==='course'){window.location.href='course/index.html';}" style="padding:6px 12px;border-radius:999px;border:1.5px solid #2563eb;background:#eff6ff;color:#1e3a8a;font-size:13px;font-weight:700;cursor:pointer;outline:none;">
+            <option value="words" selected>📚 单词板块</option>
+            <option value="course">📖 课程板块</option>
+          </select>
           <div class="stat-pill" title="累计自测答题统计">
             <span class="stat-dot" aria-hidden="true"></span>
             <span>已测: <strong id="stat-tested">0</strong></span>
