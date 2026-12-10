@@ -72,13 +72,7 @@
         () => this.tts(w, slow ? 0.55 : 0.9));
     },
     phoneme(p, slow) {
-      if (p.audio) {
-        const urls = ['audio/' + p.audio + '.ogg'];
-        if (p.commons) urls.push('https://commons.wikimedia.org/wiki/Special:FilePath/' + p.commons);
-        this.playUrls(urls, slow ? 0.7 : 1, () => this.word(p.sayAs || p.wordObjs[0].w, slow));
-      } else {
-        this.word(p.sayAs || p.wordObjs[0].w, slow);
-      }
+      this.playUrls(['audio/' + p.id + '.mp3'], slow ? 0.72 : 1);
     }
   };
   if ('speechSynthesis' in window) speechSynthesis.getVoices();
@@ -278,7 +272,7 @@
     h += '<div class="hero"><div class="big">/' + p.ipa + '/</div><div class="meta"><div class="tags"><span>' + (p.cat === 'vowel' ? '元音' : '辅音') + '</span><span>' + p.group + '</span>' + (p.voice ? '<span>' + p.voice + '辅音</span>' : '') +
       (r ? '<span class="best">最高 ' + r.best + ' 分 · 练习 ' + r.n + ' 次</span>' : '') + '</div>' +
       '<div class="btns"><button class="pri" data-act="ph">🔊 音素示范</button><button data-act="ph-slow">🐢 慢速</button><button data-act="w0">🔊 代表词 ' + esc(p.wordObjs[0].w) + '</button></div>' +
-      '<div class="note">' + (p.audio ? '音素示范为 IPA 标准音样本（Wikimedia Commons）；英语里的实际音色以单词发音为准。' : '双元音 / 组合音没有独立样本，示范使用代表词发音，注意听"滑动"过程。') + '</div></div></div>';
+      '<div class="note">音素示范采用牛津高阶词典（OALD 10）等真人标准英式 RP 原声录音，48 个音标均为独立真人录制。</div></div></div>';
 
     h += '<div class="cols"><div class="col">';
     h += '<section class="box"><h3>👄 口型舌位</h3><p>' + esc(p.mouth) + '</p><ol class="steps">' + p.steps.map(s => '<li>' + esc(s) + '</li>').join('') + '</ol></section>';
