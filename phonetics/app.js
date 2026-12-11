@@ -178,24 +178,41 @@
     return { score, level: 'bad', heard, title: '识别成了 "' + heard + '"', msg: '常见问题：' + p.mistake + ' 纠正：' + p.fix };
   }
 
-  /* ---------------- 在线大模型（与新概念课件共用配置） ---------------- */
+  /* ---------------- 在线大模型（与单词/新概念课件共用配置） ---------------- */
   const CFG_KEY = 'nce2_ai_config_v1';
+  const WORDS_CFG_KEY = 'danci_tts_config_v1';
+  const DEFAULT_AI = { preset: 'bandao', baseUrl: 'https://sub.bandaoapi.com/v1', model: 'deepseek-v4.1-flash', apiKey: 'sk-6abe6f41c66a11f5260c52c5dfa24cbbe272f8b29938a3cef976146973255ce5' };
   const PRESETS = {
-    deepseek: ['DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-chat'],
+    bandao: ['默认内置接口 (DeepSeek)', DEFAULT_AI.baseUrl, DEFAULT_AI.model],
+    deepseek: ['DeepSeek 官方', 'https://api.deepseek.com/v1', 'deepseek-chat'],
     qwen: ['通义千问', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus'],
     kimi: ['Kimi', 'https://api.moonshot.cn/v1', 'moonshot-v1-8k'],
     glm: ['智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-flash'],
     openai: ['OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'],
     custom: ['自定义', '', '']
   };
-  const getCfg = () => store.get(CFG_KEY, { preset: 'deepseek', baseUrl: PRESETS.deepseek[1], model: PRESETS.deepseek[2], apiKey: '' });
+  const getCfg = () => {
+    const c = store.get(CFG_KEY, null);
+    if (c && c.apiKey && c.apiKey.trim()) return c;
+    const w = store.get(WORDS_CFG_KEY, null);
+    if (w && w.openaiApiKey && w.openaiApiKey.trim()) {
+      return { preset: 'custom', baseUrl: (w.openaiBaseUrl || DEFAULT_AI.baseUrl).trim(), model: (w.openaiChatModel || DEFAULT_AI.model).trim(), apiKey: w.openaiApiKey.trim() };
+    }
+    return { ...DEFAULT_AI };
+  };
   const llmReady = () => { const c = getCfg(); return !!(c.apiKey && c.baseUrl && c.model); };
   async function llm(messages) {
     const c = getCfg();
-    const res = await fetch(c.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + c.apiKey.trim() },
-      body: JSON.stringify({ model: c.model, messages, temperature: 0.4 })
-    });
+    const base = c.baseUrl.replace(/\/+$/, '');
+    const body = JSON.stringify({ model: c.model, messages, temperature: 0.4 });
+    const auth = 'Bearer ' + c.apiKey.trim();
+    const host = (location.hostname || '').toLowerCase();
+    let res = null;
+    if ((location.protocol === 'http:' || location.protocol === 'https:') && !host.endsWith('.github.io')) {
+      try { res = await fetch('/api/ai/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth, 'X-Target-Base': base }, body }); } catch (e) { res = null; }
+      if (res && (res.status === 404 || res.status === 405)) res = null;
+    }
+    if (!res) res = await fetch(base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth }, body });
     if (!res.ok) throw new Error('API ' + res.status + ': ' + (await res.text()).slice(0, 150));
     const j = await res.json();
     return j.choices[0].message.content;

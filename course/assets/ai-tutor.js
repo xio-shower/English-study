@@ -12,10 +12,23 @@
   'use strict';
 
   const CONFIG_KEY = 'nce2_ai_config_v1';
+  const WORDS_CONFIG_KEY = 'danci_tts_config_v1';
+
+  const DEFAULT_SHARED_AI = {
+    preset: 'bandao',
+    baseUrl: 'https://sub.bandaoapi.com/v1',
+    model: 'deepseek-v4.1-flash',
+    apiKey: 'sk-6abe6f41c66a11f5260c52c5dfa24cbbe272f8b29938a3cef976146973255ce5'
+  };
 
   const PRESETS = {
+    bandao: {
+      name: '默认内置接口 (DeepSeek)',
+      baseUrl: DEFAULT_SHARED_AI.baseUrl,
+      model: DEFAULT_SHARED_AI.model
+    },
     deepseek: {
-      name: 'DeepSeek (推荐)',
+      name: 'DeepSeek 官方 (支持浏览器直连)',
       baseUrl: 'https://api.deepseek.com/v1',
       model: 'deepseek-chat'
     },
@@ -46,20 +59,41 @@
     }
   };
 
+  function shouldUseSameOriginProxy() {
+    if (!global.location) return false;
+    const proto = global.location.protocol || '';
+    const host = (global.location.hostname || '').toLowerCase();
+    if (proto !== 'http:' && proto !== 'https:') return false;
+    if (host.endsWith('.github.io')) return false;
+    return true;
+  }
+
   const AITutor = {
     PRESETS,
 
     getConfig() {
       try {
         const raw = localStorage.getItem(CONFIG_KEY);
-        if (raw) return JSON.parse(raw);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.apiKey && parsed.apiKey.trim()) return parsed;
+        }
       } catch (e) {}
-      return {
-        preset: 'deepseek',
-        baseUrl: PRESETS.deepseek.baseUrl,
-        model: PRESETS.deepseek.model,
-        apiKey: ''
-      };
+      try {
+        const wRaw = localStorage.getItem(WORDS_CONFIG_KEY);
+        if (wRaw) {
+          const w = JSON.parse(wRaw);
+          if (w && w.openaiApiKey && w.openaiApiKey.trim()) {
+            return {
+              preset: 'custom',
+              baseUrl: (w.openaiBaseUrl || DEFAULT_SHARED_AI.baseUrl).trim(),
+              model: (w.openaiChatModel || DEFAULT_SHARED_AI.model).trim(),
+              apiKey: w.openaiApiKey.trim()
+            };
+          }
+        }
+      } catch (e) {}
+      return { ...DEFAULT_SHARED_AI };
     },
 
     saveConfig(cfg) {
@@ -73,7 +107,8 @@
 
     async callLLM(messages, jsonMode) {
       const cfg = this.getConfig();
-      const endpoint = cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+      const baseUrl = cfg.baseUrl.replace(/\/+$/, '');
+      const endpoint = baseUrl + '/chat/completions';
       const payload = {
         model: cfg.model,
         messages,
@@ -83,14 +118,39 @@
         payload.response_format = { type: 'json_object' };
       }
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + cfg.apiKey.trim()
-        },
-        body: JSON.stringify(payload)
-      });
+      const body = JSON.stringify(payload);
+      const auth = 'Bearer ' + cfg.apiKey.trim();
+      let res = null;
+
+      if (shouldUseSameOriginProxy()) {
+        try {
+          res = await fetch('/api/ai/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': auth,
+              'X-Target-Base': baseUrl
+            },
+            body
+          });
+        } catch (e) {
+          res = null;
+        }
+        if (res && (res.status === 404 || res.status === 405)) {
+          res = null;
+        }
+      }
+
+      if (!res) {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': auth
+          },
+          body
+        });
+      }
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
