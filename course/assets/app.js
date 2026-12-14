@@ -246,6 +246,14 @@
     return isLessonPage ? '../phonetics/index.html' : 'phonetics/index.html';
   }
 
+  function getIeltsModuleUrl(isLessonPage) {
+    const path = (window.location.pathname || '').replace(/\\/g, '/');
+    if (/\/course\//i.test(path)) {
+      return isLessonPage ? '../../ielts/index.html' : '../ielts/index.html';
+    }
+    return isLessonPage ? '../ielts/index.html' : 'ielts/index.html';
+  }
+
   /* ---------------- Main Lesson Page Boot ---------------- */
   function initLessonPage() {
     const lessonId = global.CURRENT_LESSON_ID;
@@ -305,10 +313,11 @@
       <header class="topbar">
         <div class="topbar-inner">
           <div class="brand-group">
-            <select class="section-switcher" id="section-switcher" aria-label="切换学习板块" title="切换单词、课程或音标板块">
+            <select class="section-switcher" id="section-switcher" aria-label="切换学习板块" title="切换单词、课程、音标或雅思板块">
               <option value="words">📚 单词板块</option>
               <option value="course" selected>📖 课程板块</option>
               <option value="phonetics">🔤 音标板块</option>
+              <option value="ielts">🎯 雅思8分词汇</option>
             </select>
             <a class="back-btn" href="../index.html">← 全部 96 课</a>
             <div class="lesson-crumb">
@@ -521,6 +530,8 @@
           window.location.href = getWordsModuleUrl(true);
         } else if (lessonSwitcher.value === 'phonetics') {
           window.location.href = getPhoneticsModuleUrl(true);
+        } else if (lessonSwitcher.value === 'ielts') {
+          window.location.href = getIeltsModuleUrl(true);
         }
       });
     }
@@ -1511,10 +1522,11 @@
       <header class="topbar">
         <div class="topbar-inner">
           <div class="brand-group">
-            <select class="section-switcher" id="section-switcher" aria-label="切换学习板块" title="切换单词、课程或音标板块">
+            <select class="section-switcher" id="section-switcher" aria-label="切换学习板块" title="切换单词、课程、音标或雅思板块">
               <option value="words">📚 单词板块</option>
               <option value="course" selected>📖 课程板块</option>
               <option value="phonetics">🔤 音标板块</option>
+              <option value="ielts">🎯 雅思8分词汇</option>
             </select>
             <span class="unit-pill">NCE BOOK 2</span>
             <span class="crumb-title">新概念英语第二册 · 互动口语与仿写网页课件</span>
@@ -1592,6 +1604,8 @@
           window.location.href = getWordsModuleUrl(false);
         } else if (catalogSwitcher.value === 'phonetics') {
           window.location.href = getPhoneticsModuleUrl(false);
+        } else if (catalogSwitcher.value === 'ielts') {
+          window.location.href = getIeltsModuleUrl(false);
         }
       });
     }

@@ -242,10 +242,11 @@
     const mastered = P.filter(p => (S.progress[p.id] || {}).best >= 85).length;
     const tabs = [['#/', '48 音标'], ['#/rules', '听音锁拼写规律'], ['#/quiz', '听写训练'], ['#/method', '学习方法']];
     return '<header class="top"><div class="brand">' +
-      '<select id="section-switcher" class="section-switcher" aria-label="切换学习板块" title="切换单词、课程或音标板块">' +
+      '<select id="section-switcher" class="section-switcher" aria-label="切换学习板块" title="切换单词、课程、音标或雅思板块">' +
       '<option value="words">📚 单词板块</option>' +
       '<option value="course">📖 课程板块</option>' +
       '<option value="phonetics" selected>🔤 音标板块</option>' +
+      '<option value="ielts">🎯 雅思8分词汇</option>' +
       '</select>' +
       '<span>48 国际音标 · 发音与拼写</span></div>' +
       '<nav>' + tabs.map(t => '<a href="' + t[0] + '" class="' + (active === t[0] ? 'on' : '') + '">' + t[1] + '</a>').join('') + '</nav>' +
@@ -515,6 +516,7 @@
     const id = e.target.id;
     if (id === 'section-switcher') {
       const v = e.target.value;
+      if (v === 'ielts') { location.href = '../ielts/index.html'; return; }
       if (v === 'words' || v === 'course') {
         fetch('../course/index.html', { method: 'HEAD' })
           .then(r => {
