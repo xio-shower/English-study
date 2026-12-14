@@ -5,14 +5,19 @@
   const RAW = window.IELTS_VOCAB || [];
   const ROOTS = window.IELTS_ROOTS || [];
   const CONF = window.IELTS_CONFUSABLES || [];
+  const BASIC = (window.IELTS_BASIC_WORDS || []).map(r => ({ w: r[0], k: r[0].toLowerCase(), uk: r[1] || '', us: r[1] || '', t: r[2] || '', tier: 0 }));
+  const TIERS = window.IELTS_LEVEL_TIERS || [];
+  const GRADED = window.IELTS_GRADED_READINGS || [];
 
   const $ = (s, el) => (el || document).querySelector(s);
   const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rand = a => a[Math.floor(Math.random() * a.length)];
+  const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
   // Build normalized vocab list & fast lookup map
   const VOCAB = RAW.map(r => ({ w: r[0], k: r[0].toLowerCase(), uk: r[1] || '', us: r[2] || r[1] || '', t: r[3] || '', tier: r[4] || 1 }));
   const BY_KEY = {};
+  BASIC.forEach(v => { BY_KEY[v.k] = v; });
   VOCAB.forEach(v => { BY_KEY[v.k] = v; });
 
   // Precompute root -> matching IELTS words
@@ -42,6 +47,9 @@
     accent: store.get('ielts8_accent', 'uk'),
     mastered: store.get('ielts8_mastered', {}),   // { key: 1 }
     wrongs: store.get('ielts8_wrongs', {}),       // { key: count }
+    wrongBook: store.get('ielts8_wrong_book_v1', {}), // { id: { id, kind, word, prompt, wrongAns, correctAns, ipa, trans, why, count, ts } }
+    studyWords: store.get('ielts8_study_words_v1', {}), // { key: { w, k, uk, us, t, from, ts } }
+    vocabTest: store.get('ielts8_vocab_test_v1', null), // { est, level, band, bands, date, total, right }
     dailyDone: store.get('ielts8_daily_done', {}),// { 'YYYY-MM-DD': { title, trans, ai } }
     rootCat: 'all',
     rootQ: '',
@@ -50,14 +58,50 @@
     allLetter: '',
     allQ: '',
     allPage: 1,
+    mistakeTab: 'mistakes', // 'mistakes' | 'study'
+    mistakeFilter: 'all',
+    testRun: null, // active test session
     spell: { scope: 'tier1', hideIpa: false, showHint: false, item: null, done: false, ok: 0, n: 0 },
-    daily: { topic: 'all', loading: false, articles: [], idx: 0, err: '', activeWord: null, draft: '', aiHtml: '', aiLoading: false }
+    daily: { mode: 'live', topic: 'all', loading: false, articles: [], idx: 0, err: '', activeWord: null, draft: '', aiHtml: '', aiLoading: false, quizAns: {} }
   };
 
-  const getIpa = v => (S.accent === 'uk' ? (v.uk || v.us) : (v.us || v.uk));
+  const getIpa = v => (S.accent === 'uk' ? (v.uk || v.us || '') : (v.us || v.uk || ''));
   const toggleMaster = k => { if (S.mastered[k]) delete S.mastered[k]; else S.mastered[k] = 1; store.set('ielts8_mastered', S.mastered); };
   const addWrong = k => { S.wrongs[k] = (S.wrongs[k] || 0) + 1; store.set('ielts8_wrongs', S.wrongs); };
   const clearWrong = k => { if (S.wrongs[k]) { delete S.wrongs[k]; store.set('ielts8_wrongs', S.wrongs); } };
+
+  function recordMistake(entry) {
+    const id = entry.id || (entry.kind + ':' + (entry.word || entry.prompt || '').toLowerCase().slice(0, 40));
+    const prev = S.wrongBook[id];
+    S.wrongBook[id] = {
+      ...entry,
+      id,
+      count: (prev ? prev.count : 0) + 1,
+      ts: Date.now()
+    };
+    store.set('ielts8_wrong_book_v1', S.wrongBook);
+    if (entry.word && BY_KEY[entry.word.toLowerCase()]) addWrong(entry.word.toLowerCase());
+  }
+  function removeMistake(id) {
+    if (S.wrongBook[id]) {
+      const w = S.wrongBook[id].word;
+      delete S.wrongBook[id];
+      store.set('ielts8_wrong_book_v1', S.wrongBook);
+      if (w) clearWrong(w.toLowerCase());
+    }
+  }
+  function toggleStudyWord(v, fromTitle) {
+    if (!v || !v.k) return;
+    if (S.studyWords[v.k]) delete S.studyWords[v.k];
+    else S.studyWords[v.k] = { w: v.w, k: v.k, uk: v.uk || '', us: v.us || '', t: v.t || '', from: fromTitle || '分级阅读', ts: Date.now() };
+    store.set('ielts8_study_words_v1', S.studyWords);
+  }
+  function levelFromEst(est) {
+    if (est < 3500) return 'L1';
+    if (est < 5500) return 'L2';
+    if (est < 7500) return 'L3';
+    return 'L4';
+  }
 
   /* ---------------- Audio ---------------- */
   const Audio2 = {
@@ -200,11 +244,58 @@
   }
 
   function highlightArticlePara(text) {
-    return esc(text).replace(/\b([A-Za-z]{5,})\b/g, (m) => {
+    return esc(text).replace(/\b([A-Za-z]{3,})\b/g, (m) => {
       const v = findVocabWord(m);
-      if (!v) return m;
-      return `<span class="iw" data-iw="${esc(v.k)}" title="${esc(v.w)} /${esc(getIpa(v))}/ ${esc(v.t)}">${m}</span>`;
+      if (v) return `<span class="iw" data-iw="${esc(v.k)}" title="${esc(v.w)} /${esc(getIpa(v))}/ ${esc(v.t)}">${m}</span>`;
+      if (m.length >= 4 && !STOP.has(m.toLowerCase())) {
+        return `<span class="rw" data-rw="${esc(m.toLowerCase())}" title="点击查词并可加入生词学习本">${m}</span>`;
+      }
+      return m;
     });
+  }
+
+  async function inspectAnyWord(rawWord) {
+    const k = rawWord.toLowerCase();
+    const known = BY_KEY[k] || findVocabWord(k) || S.studyWords[k];
+    if (known) {
+      S.daily.activeWord = known;
+      Audio2.word(known.w);
+      render();
+      return;
+    }
+    S.daily.activeWord = { w: rawWord, k, uk: '', us: '', t: '正在联网查词…', loading: true };
+    Audio2.word(rawWord);
+    render();
+    try {
+      const r = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(k));
+      if (!r.ok) throw new Error('404');
+      const d = await r.json();
+      const entry = d && d[0];
+      const ipa = ((entry.phonetics || []).find(p => p.text) || {}).text || entry.phonetic || '';
+      const def = entry.meanings && entry.meanings[0] && entry.meanings[0].definitions && entry.meanings[0].definitions[0]
+        ? (entry.meanings[0].partOfSpeech + '. ' + entry.meanings[0].definitions[0].definition)
+        : '英文词汇（可点击加入生词学习本）';
+      const cleanIpa = String(ipa).replace(/^\/|\/$/g, '');
+      S.daily.activeWord = { w: rawWord, k, uk: cleanIpa, us: cleanIpa, t: def };
+    } catch {
+      S.daily.activeWord = { w: rawWord, k, uk: '', us: '', t: '暂未查到释义，可直接加入生词学习本或听发音记忆' };
+    }
+    render();
+  }
+
+  function loadGradedTier(level) {
+    S.daily.mode = level;
+    S.daily.loading = false;
+    S.daily.err = '';
+    const list = GRADED.filter(g => g.level === level).map(a => ({ ...a, ieltsWords: scanArticleIelts(a) }));
+    S.daily.articles = list.length ? list : GRADED.map(a => ({ ...a, ieltsWords: scanArticleIelts(a) }));
+    S.daily.idx = 0;
+    S.daily.activeWord = null;
+    S.daily.quizAns = {};
+    const saved = S.dailyDone['graded:' + S.daily.articles[0].id];
+    S.daily.draft = saved ? saved.trans : '';
+    S.daily.aiHtml = saved ? saved.ai : '';
+    render();
   }
 
   async function loadDailyArticles(topic) {
@@ -247,11 +338,14 @@
 
   function header(active) {
     const masteredCnt = Object.keys(S.mastered).length;
+    const mistakeCnt = Object.keys(S.wrongBook).length;
     const tabs = [
+      ['#/test', '📊 词汇量评测'],
       ['#/roots', '🌳 词根词缀'],
       ['#/confusables', '⚖️ 近似词辨析'],
       ['#/spell', '✍️ 拼写训练'],
-      ['#/daily', '📰 每日外刊翻译'],
+      ['#/daily', '📰 分级阅读与翻译'],
+      ['#/mistakes', '📕 错题与生词本' + (mistakeCnt ? `<span class="nav-badge">${mistakeCnt}</span>` : '')],
       ['#/all', '📚 8515 全量词库']
     ];
     return '<header class="top"><div class="brand">' +
@@ -357,9 +451,12 @@
   /* ---------------- View 3: Spelling Trainer ---------------- */
   function spellPool() {
     const sc = S.spell.scope;
+    if (sc === 'study') {
+      return Object.values(S.studyWords);
+    }
     if (sc === 'wrongs') {
       const ks = Object.keys(S.wrongs);
-      return ks.map(k => BY_KEY[k]).filter(Boolean);
+      return ks.map(k => BY_KEY[k] || S.studyWords[k]).filter(Boolean);
     }
     if (sc.startsWith('root:')) {
       const r = ROOT_MAP[sc.slice(5)];
@@ -410,7 +507,8 @@
       <option value="tier2">7分真经 (Tier 2)</option>
       <option value="tier3">8分进阶 (Tier 3)</option>
       <option value="all">全部未掌握 (${VOCAB.length - Object.keys(S.mastered).length})</option>
-      <option value="wrongs">我的错词本 (${wrongCnt})</option>
+      <option value="study">⭐ 阅读生词学习本 (${Object.keys(S.studyWords).length})</option>
+      <option value="wrongs">📕 我的错词本 (${wrongCnt})</option>
       ${ROOTS.map(r => `<option value="root:${esc(r.id)}">词根: ${esc(r.root)} (${r.words.length})</option>`).join('')}
     </select></label>
     <button data-act="toggle-ipa">${S.spell.hideIpa ? '显示音标' : '隐藏音标'}</button>
@@ -444,8 +542,23 @@
     if (!S.spell.done) {
       S.spell.done = true;
       S.spell.n++;
-      if (ok) { S.spell.ok++; clearWrong(v.k); }
-      else addWrong(v.k);
+      if (ok) {
+        S.spell.ok++;
+        clearWrong(v.k);
+        if (S.wrongBook['spell:' + v.k]) removeMistake('spell:' + v.k);
+      } else {
+        addWrong(v.k);
+        recordMistake({
+          id: 'spell:' + v.k,
+          kind: '拼写错误',
+          word: v.w,
+          ipa: getIpa(v),
+          trans: v.t,
+          wrongAns: given,
+          correctAns: v.w,
+          why: '拼写与正确字母不一致，建议结合音标与词根重新拼写。'
+        });
+      }
     }
     S.spell.lastInput = given;
     const matchRoots = ROOTS.filter(r => r.regex.test(v.w)).slice(0, 2);
@@ -463,18 +576,137 @@
     Audio2.word(v.w);
   }
 
-  /* ---------------- View 4: Daily English Article Translation ---------------- */
+  /* ---------------- View 0: Vocab Size Test ---------------- */
+  function startVocabTest() {
+    const pick = (arr, n) => shuffle(arr.filter(v => v.t && v.w.indexOf(' ') === -1)).slice(0, n);
+    const b0 = pick(BASIC, 6).map(v => ({ v, band: 0 }));
+    const b1 = pick(VOCAB.filter(v => v.tier === 1), 8).map(v => ({ v, band: 1 }));
+    const b2 = pick(VOCAB.filter(v => v.tier === 2), 8).map(v => ({ v, band: 2 }));
+    const b3 = pick(VOCAB.filter(v => v.tier === 3), 8).map(v => ({ v, band: 3 }));
+    const allPool = BASIC.concat(VOCAB.filter(v => v.w.indexOf(' ') === -1));
+    const qs = b0.concat(b1, b2, b3).map(q => {
+      const distractors = [];
+      const seen = new Set([q.v.t]);
+      while (distractors.length < 3) {
+        const cand = rand(allPool);
+        if (cand && cand.t && !seen.has(cand.t)) { seen.add(cand.t); distractors.push(cand.t); }
+      }
+      return { ...q, opts: shuffle([q.v.t].concat(distractors)), chosen: null, ok: null };
+    });
+    S.testRun = { qs, idx: 0, finished: false };
+    render();
+    if (qs[0]) Audio2.word(qs[0].v.w);
+  }
+
+  function finishVocabTest() {
+    const run = S.testRun;
+    if (!run) return;
+    run.finished = true;
+    const bands = [0, 1, 2, 3].map(b => {
+      const sub = run.qs.filter(q => q.band === b);
+      const ok = sub.filter(q => q.ok).length;
+      return { band: b, total: sub.length, ok, rate: sub.length ? ok / sub.length : 0 };
+    });
+    const est = Math.round(bands[0].rate * 2500 + bands[1].rate * 2500 + bands[2].rate * 2500 + bands[3].rate * 3500);
+    const level = levelFromEst(est);
+    const tierObj = TIERS.find(t => t.id === level) || TIERS[1];
+    const total = run.qs.length, right = run.qs.filter(q => q.ok).length;
+    S.vocabTest = { est, level, band: tierObj.band, bands, date: new Date().toISOString().slice(0, 10), total, right };
+    store.set('ielts8_vocab_test_v1', S.vocabTest);
+    render();
+  }
+
+  function viewTest() {
+    let h = header('#/test') + '<main class="wrap test-wrap">';
+    const run = S.testRun;
+    if (run && !run.finished) {
+      const q = run.qs[run.idx];
+      const pct = Math.round(((run.idx + 1) / run.qs.length) * 100);
+      const bandNames = ['基础高频 (0-2500)', '核心进阶 (2500-5000)', '雅思7分 (5000-7500)', '雅思8分+ (7500-11000)'];
+      const ipa = getIpa(q.v);
+      h += `<div class="box">
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--mute)">
+          <span>第 <b>${run.idx + 1}</b> / ${run.qs.length} 题 · ${bandNames[q.band]}</span>
+          <span>不认识请直接点「不认识」，自动记入错题本</span>
+        </div>
+        <div class="tprog-bar"><div class="tprog-fill" style="width:${pct}%"></div></div>
+        <div style="text-align:center">
+          <div class="tword">${esc(q.v.w)}</div>
+          <div style="display:flex;justify-content:center;gap:8px;align-items:center;margin-bottom:8px">
+            ${ipa ? `<span class="wipa" data-speak="${esc(q.v.w)}">/${esc(ipa)}/</span>` : ''}
+            <button data-speak="${esc(q.v.w)}">🔊 朗读</button>
+          </div>
+        </div>
+        <div class="topts">${q.opts.map((opt, oi) => {
+          let cls = 'topt';
+          if (q.chosen !== null) {
+            if (opt === q.v.t) cls += ' right';
+            else if (q.chosen === oi) cls += ' wrong';
+          }
+          return `<button class="${cls}" data-test-opt="${oi}" ${q.chosen !== null ? 'disabled' : ''}>${esc(opt)}</button>`;
+        }).join('')}</div>
+        <button class="tdk" data-act="test-dk" ${q.chosen !== null ? 'disabled' : ''}>❓ 不认识这个词（跳过并自动记入错题本）</button>
+        ${q.chosen !== null ? `<div class="res ${q.ok ? 'ok' : 'no'}">${q.ok ? '✔ 回答正确！' : `✘ 正确释义：<b>${esc(q.v.t)}</b>（已自动加入错题本）`}</div>
+          <div style="text-align:center;margin-top:12px"><button class="pri" data-act="test-next">${run.idx + 1 < run.qs.length ? '下一题 →' : '查看词汇量评测报告 →'}</button></div>` : ''}
+      </div></main>`;
+      return h;
+    }
+
+    const res = S.vocabTest;
+    h += `<div class="banner"><div><h1>📊 雅思词汇量分层评测系统</h1>
+      <p>通过 4 梯度 30 词分层抽测（基础 → 核心 → 雅思7分 → 雅思8分+），科学估算你的真实词汇量，自动匹配对应档次的阅读内容，并将所有错词自动收录进错题本。</p></div>
+      <button class="pri" data-act="test-start" style="padding:10px 18px;font-size:15px">${res ? '🔄 重新评测词汇量' : '🚀 开始 2 分钟词汇量评测'}</button></div>`;
+
+    if (res) {
+      const tierObj = TIERS.find(t => t.id === res.level) || TIERS[1];
+      const bLabels = ['基础高频 (0-2500)', '核心进阶 (2500-5000)', '雅思7分 (5000-7500)', '雅思8分+ (7500-11000)'];
+      h += `<div class="tresult-hero">
+        <div style="font-size:14px;color:#99f6e4">估算有效词汇量（评测日期 ${esc(res.date)} · 答对 ${res.right}/${res.total} 题）</div>
+        <div class="tresult-num">≈ ${res.est.toLocaleString()} 词</div>
+        <div class="tresult-sub">${esc(tierObj.name)} · ${esc(tierObj.band)}</div>
+      </div>`;
+
+      h += `<section class="box"><h3>📈 各难度梯度掌握率</h3><div class="bars">` +
+        res.bands.map((b, i) => `<div class="brow"><span>${bLabels[i]}</span><div class="btrack"><div class="bfill" style="width:${Math.round(b.rate * 100)}%"></div></div><b>${b.ok}/${b.total}</b></div>`).join('') +
+        '</div></section>';
+
+      h += `<section class="rec-card">
+        <h3 style="margin:0 0 6px">🎯 为你推荐的专属阅读档次：${esc(tierObj.name)}（${esc(tierObj.range)}）</h3>
+        <p style="margin:0 0 12px;color:#334155">${esc(tierObj.desc)}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="pri" data-go-tier="${esc(tierObj.id)}">📖 进入 ${esc(tierObj.name)} 阅读与学习 →</button>
+          <button data-act="go-mistakes">📕 查看错题本 (${Object.keys(S.wrongBook).length})</button>
+          <button data-act="test-start">🔄 再测一次</button>
+        </div>
+      </section>`;
+    } else {
+      h += `<section class="box"><h3>为什么先测词汇量？</h3>
+        <ul style="margin:6px 0;padding-left:20px;color:#334155">
+          <li><b>精准定级</b>：4 个梯度分层抽测，避免“瞎猜虚高”，同时给出对应雅思阅读估分与 CEFR 等级。</li>
+          <li><b>自动推文</b>：根据你的词汇量自动匹配 L1 基础 / L2 进阶 / L3 学术 / L4 8分冲刺 四档阅读材料。</li>
+          <li><b>边读边学</b>：阅读时点击文章里任意生词即可一键加入「阅读生词学习本」，配合听写拼写反复巩固。</li>
+          <li><b>自动收错</b>：评测、拼写、近似词、阅读测验里的所有错题都会自动汇总到「错题本」中。</li>
+        </ul>
+      </section>`;
+    }
+    return h + '</main>';
+  }
+
+  /* ---------------- View 4: Graded Reading & Daily Translation ---------------- */
   function viewDaily() {
     const D = S.daily;
     const art = D.articles[D.idx];
     const doneDays = new Set(Object.keys(S.dailyDone).map(k => k.split(':')[0])).size;
+    const recTier = S.vocabTest ? S.vocabTest.level : null;
     let h = header('#/daily') + '<main class="wrap">';
-    h += `<div class="banner"><div><h1>📰 每日外刊翻译（自动匹配雅思 8 分词汇）</h1>
-      <p>每天自动从 The Guardian / The Conversation / BBC 抓取真实英文文章，自动高亮文中的雅思 8 分词，提交中文翻译后由 AI 逐句精批。</p></div>
-      <div class="stats-pills"><span class="pill">今日日期 <b>${new Date().toISOString().slice(0, 10)}</b></span><span class="pill">累计打卡 <b>${doneDays}</b> 天</span></div></div>`;
+    h += `<div class="banner"><div><h1>📰 分级阅读 · 添加生词学习 · 每日外刊翻译</h1>
+      <p>按你的词汇量分 <b>L1～L4 四档</b> 精读（含随文测验，错题自动记入错题本），也可切换今日实时外刊。<b>点击文中任意英文单词</b>即可查词并加入生词学习本。</p></div>
+      <div class="stats-pills">${recTier ? `<span class="pill">推荐档次 <b>${recTier}</b></span>` : '<a href="#/test"><button class="pri">📊 先测词汇量定级</button></a>'}<span class="pill">生词本 <b>${Object.keys(S.studyWords).length}</b></span><span class="pill">翻译打卡 <b>${doneDays}</b> 天</span></div></div>`;
 
-    h += `<div class="bar">
-      <label>外刊题材 <select id="daily-topic">
+    h += '<div class="bar">' +
+      TIERS.map(t => `<button class="chip ${D.mode === t.id ? 'on' : ''}" data-read-mode="${t.id}">${t.id} ${t.name.slice(3)}${recTier === t.id ? ' ★推荐' : ''}</button>`).join('') +
+      `<button class="chip ${D.mode === 'live' ? 'on' : ''}" data-read-mode="live">🌐 今日实时外刊</button>` +
+      (D.mode === 'live' ? `<select id="daily-topic">
         <option value="all">全部综合（按雅思词密度优选）</option>
         <option value="science">科学与研究 (Guardian)</option>
         <option value="environment">环境与气候 (Guardian)</option>
@@ -482,10 +714,10 @@
         <option value="education">教育与学术 (Guardian)</option>
         <option value="society">深度学术评论 (The Conversation)</option>
         <option value="bbc">科学环境 (BBC News)</option>
-      </select></label>
-      <button data-act="daily-next">🔄 换一篇文章</button>
-      <button data-act="daily-reload">🌐 重新抓取今日外刊</button>
-    </div>`;
+      </select>` : '') +
+      `<button data-act="daily-next">🔄 换一篇 (${D.articles.length ? (D.idx + 1) + '/' + D.articles.length : 0})</button>` +
+      (D.mode === 'live' ? '<button data-act="daily-reload">🌐 重新抓取</button>' : '') +
+      '</div>';
 
     if (D.err) h += `<div class="res mid" style="margin-bottom:14px">${esc(D.err)}</div>`;
 
@@ -496,27 +728,52 @@
 
     const ieltsList = art.ieltsWords || [];
     h += '<div class="daily-grid">';
-    // Left: Article + IELTS highlights
+    // Left: Article + Click-any-word study popup + Reading quiz
     h += `<section class="box">
       <div class="art-meta"><span>📌 ${esc(art.source)}</span><span>🎯 含 <b>${ieltsList.length}</b> 个雅思核心词</span>${art.link ? `<a href="${esc(art.link)}" target="_blank" rel="noopener">查看原文 ↗</a>` : ''}</div>
       <h2 style="font-size:20px;line-height:1.35;margin-bottom:12px">${esc(art.title)}</h2>`;
     if (D.activeWord) {
       const aw = D.activeWord;
-      h += `<div class="popword"><div><b style="font-size:17px">${esc(aw.w)}</b> <span class="wipa" data-speak="${esc(aw.w)}">/${esc(getIpa(aw))}/</span>
+      const inStudy = !!S.studyWords[aw.k];
+      h += `<div class="popword"><div><b style="font-size:17px">${esc(aw.w)}</b> ${getIpa(aw) ? `<span class="wipa" data-speak="${esc(aw.w)}">/${esc(getIpa(aw))}/</span>` : ''}
         <div style="font-size:13.5px;margin-top:3px">${esc(aw.t)}</div></div>
-        <div style="display:flex;gap:6px"><button data-speak="${esc(aw.w)}">🔊 朗读</button><button data-spell-one="${esc(aw.k)}">✍️ 去拼写</button></div></div>`;
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button data-speak="${esc(aw.w)}">🔊 朗读</button>
+          <button class="${inStudy ? 'ok' : 'pri'}" data-add-study="${esc(aw.k)}">${inStudy ? '✓ 已在生词本' : '+ 加入生词学习本'}</button>
+          <button data-spell-one="${esc(aw.k)}">✍️ 拼写</button>
+        </div></div>`;
+    } else {
+      h += '<div class="sub" style="margin-bottom:10px">💡 提示：点击文章中<b>黄色雅思词</b>或<b>任意英文单词</b>，即可查词发音并「加入生词学习本」。</div>';
     }
-    h += art.paragraphs.map((p, i) => `<p class="art-p">${highlightArticlePara(p)} <button style="padding:1px 7px;font-size:12px" data-speak="${esc(p)}" title="朗读本段">🔊</button></p>`).join('');
+    h += art.paragraphs.map(p => `<p class="art-p">${highlightArticlePara(p)} <button style="padding:1px 7px;font-size:12px" data-speak="${esc(p)}" title="朗读本段">🔊</button></p>`).join('');
+
+    if (art.quizzes && art.quizzes.length) {
+      h += '<div class="rquiz"><h3 style="margin:0 0 10px">🧪 随文阅读理解与词汇小测（错题自动记入错题本）</h3>' +
+        art.quizzes.map((qz, qi) => {
+          const chosen = D.quizAns[art.id + ':' + qi];
+          return `<div class="rq-item"><div><b>Q${qi + 1}.</b> ${esc(qz.q)}</div><div class="rq-opts">` +
+            qz.opts.map((op, oi) => {
+              let cls = '';
+              if (chosen !== undefined) {
+                if (oi === qz.ans) cls = 'right';
+                else if (oi === chosen) cls = 'wrong';
+              }
+              return `<button class="${cls}" data-rquiz="${qi}" data-ropt="${oi}" ${chosen !== undefined ? 'disabled' : ''}>${String.fromCharCode(65 + oi)}. ${esc(op)}</button>`;
+            }).join('') +
+            `</div>${chosen !== undefined ? `<div class="res ${chosen === qz.ans ? 'ok' : 'no'}" style="margin-top:8px">${chosen === qz.ans ? '✔ 回答正确！' : '✘ 回答错误（已自动记入错题本）。'} ${esc(qz.why)}</div>` : ''}</div>`;
+        }).join('') + '</div>';
+    }
+
     if (ieltsList.length) {
-      h += `<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><b style="font-size:13.5px">🎯 本文出现的雅思词汇（点击查看释义与发音）：</b>
-        <div class="ielts-chips">${ieltsList.slice(0, 30).map(v => `<button data-iw="${esc(v.k)}">${esc(v.w)}</button>`).join('')}</div></div>`;
+      h += `<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><b style="font-size:13.5px">🎯 本文出现的雅思词汇（点击查词并可加入生词学习本）：</b>
+        <div class="ielts-chips">${ieltsList.slice(0, 30).map(v => `<button data-iw="${esc(v.k)}">${esc(v.w)}${S.studyWords[v.k] ? ' ★' : ''}</button>`).join('')}</div></div>`;
     }
     h += '</section>';
 
     // Right: Translation studio + AI grading
     h += `<section class="box">
       <h3>✍️ 你的中文翻译</h3>
-      <p class="sub">先尝试独立把左侧英文翻译成通顺的中文（重点注意黄色高亮的雅思词在语境里的准确含义），然后让 AI 批改并给出参考译文。</p>
+      <p class="sub">尝试把左侧文章翻译成通顺的中文，然后让 AI 批改并给出 8 分参考译文。</p>
       <textarea id="daily-ta" class="ta" placeholder="在这里输入你的中文翻译...">${esc(D.draft)}</textarea>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
         <button class="pri" data-act="daily-grade" ${D.aiLoading ? 'disabled' : ''}>${D.aiLoading ? '🤖 AI 批改中…' : '🤖 AI 批改与参考译文'}</button>
@@ -525,6 +782,67 @@
       ${D.aiHtml ? `<div class="ai-out">${D.aiHtml}</div>` : ''}
     </section></div></main>`;
     return h;
+  }
+
+  /* ---------------- View 6: Unified Mistake Book & Reading Study Words ---------------- */
+  function viewMistakes() {
+    const allM = Object.values(S.wrongBook).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const studyList = Object.values(S.studyWords).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    const kinds = ['all', '词汇量评测', '拼写错误', '近似词辨析', '阅读测验'];
+    const filtered = allM.filter(m => S.mistakeFilter === 'all' || m.kind === S.mistakeFilter);
+
+    let h = header('#/mistakes') + '<main class="wrap">';
+    h += `<div class="banner"><div><h1>📕 错题本 & ⭐ 阅读生词学习本</h1>
+      <p>词汇量评测、拼写训练、近似词辨析、阅读测验中的所有错误都会自动汇总到这里；阅读时点击加入的新生词也在「生词学习本」集中复习。</p></div>
+      <div class="stats-pills"><span class="pill">待攻克错题 <b>${allM.length}</b></span><span class="pill">生词学习本 <b>${studyList.length}</b></span></div></div>`;
+
+    h += `<div class="bar">
+      <button class="chip ${S.mistakeTab === 'mistakes' ? 'on' : ''}" data-mtab="mistakes">📕 错题本 (${allM.length})</button>
+      <button class="chip ${S.mistakeTab === 'study' ? 'on' : ''}" data-mtab="study">⭐ 阅读生词学习本 (${studyList.length})</button>
+      ${S.mistakeTab === 'mistakes' && allM.some(m => m.word) ? '<button class="pri" style="margin-left:auto" data-act="spell-wrongs">✍️ 专项拼写全部错词</button>' : ''}
+      ${S.mistakeTab === 'study' && studyList.length ? '<button class="pri" style="margin-left:auto" data-act="spell-study">✍️ 专项拼写生词本</button>' : ''}
+    </div>`;
+
+    if (S.mistakeTab === 'mistakes') {
+      h += '<div class="bar">' + kinds.map(k => `<button class="chip ${S.mistakeFilter === k ? 'on' : ''}" data-mfilter="${esc(k)}">${k === 'all' ? '全部来源' : k}</button>`).join('') + '</div>';
+      if (!filtered.length) {
+        h += '<div class="box" style="text-align:center;padding:36px;color:var(--mute)">🎉 当前分类暂无错题！去做一下 <a href="#/test">词汇量评测</a>、<a href="#/daily">分级阅读测验</a> 或 <a href="#/spell">拼写训练</a>，错题会自动记到这里。</div>';
+      } else {
+        h += filtered.map(m => `<div class="mcard">
+          <div class="mcard-head">
+            <div><span class="msrc">${esc(m.kind)}</span> ${m.word ? `<b style="font-size:18px;margin-left:6px;cursor:pointer" data-speak="${esc(m.word)}">${esc(m.word)}</b>` : ''} ${m.ipa ? `<span class="wipa" data-speak="${esc(m.word)}">/${esc(m.ipa)}/</span>` : ''}</div>
+            <span class="mcnt">出错 ${m.count} 次</span>
+          </div>
+          ${m.prompt ? `<div style="font-size:14px;margin-bottom:4px"><b>题目：</b>${esc(m.prompt)}</div>` : ''}
+          ${m.trans ? `<div style="font-size:14px;margin-bottom:4px"><b>释义：</b>${esc(m.trans)}</div>` : ''}
+          <div style="font-size:13.5px"><span style="color:var(--no)">✘ 你的作答：${esc(m.wrongAns || '不认识')}</span> &nbsp;|&nbsp; <span style="color:var(--ok)">✔ 正确答案：<b>${esc(m.correctAns)}</b></span></div>
+          ${m.why ? `<div class="sub" style="margin-top:4px">💡 ${esc(m.why)}</div>` : ''}
+          <div class="wacts" style="margin-top:8px">
+            ${m.word ? `<button data-speak="${esc(m.word)}">🔊 朗读</button><button data-spell-one="${esc(m.word.toLowerCase())}">✍️ 拼写重练</button>` : ''}
+            <button class="ok" data-del-mistake="${esc(m.id)}">✓ 已攻克（移出错题本）</button>
+          </div>
+        </div>`).join('');
+      }
+    } else {
+      if (!studyList.length) {
+        h += '<div class="box" style="text-align:center;padding:36px;color:var(--mute)">还没有收藏阅读生词。去 <a href="#/daily">分级阅读与翻译</a> 点击文中任意英文单词，点「+ 加入生词学习本」就会出现在这里。</div>';
+      } else {
+        h += '<div class="wgrid">' + studyList.map(v => `<div class="mcard study-card" style="margin:0">
+          <div class="mcard-head">
+            <div><b style="font-size:18px;cursor:pointer" data-speak="${esc(v.w)}">${esc(v.w)}</b> ${getIpa(v) ? `<span class="wipa" data-speak="${esc(v.w)}">/${esc(getIpa(v))}/</span>` : ''}</div>
+            <span class="msrc msrc-study">来自阅读</span>
+          </div>
+          <div class="wtrans">${esc(v.t)}</div>
+          <div class="sub">出处：${esc(v.from)}</div>
+          <div class="wacts" style="margin-top:6px">
+            <button data-speak="${esc(v.w)}">🔊 朗读</button>
+            <button data-spell-one="${esc(v.k)}">✍️ 拼写</button>
+            <button data-del-study="${esc(v.k)}">移除</button>
+          </div>
+        </div>`).join('') + '</div>';
+      }
+    }
+    return h + '</main>';
   }
 
   async function runDailyAI(refOnly) {
@@ -623,7 +941,9 @@
   /* ---------------- Router & Events ---------------- */
   function render() {
     const hash = location.hash || '#/roots';
-    if (hash.startsWith('#/root/')) app.innerHTML = viewRootDetail(hash.slice(7));
+    if (hash.startsWith('#/test')) app.innerHTML = viewTest();
+    else if (hash.startsWith('#/mistakes')) app.innerHTML = viewMistakes();
+    else if (hash.startsWith('#/root/')) app.innerHTML = viewRootDetail(hash.slice(7));
     else if (hash.startsWith('#/confusables')) app.innerHTML = viewConfusables();
     else if (hash.startsWith('#/spell')) {
       app.innerHTML = viewSpell();
@@ -632,7 +952,10 @@
       if (inp) { inp.focus(); inp.onkeydown = e => { if (e.key === 'Enter') { if (S.spell.done) { nextSpell(); render(); } else checkSpell(); } }; }
       if (!S.spell.done && S.spell.item) setTimeout(() => Audio2.word(S.spell.item.w), 200);
     } else if (hash.startsWith('#/daily')) {
-      if (!S.daily.articles.length && !S.daily.loading) { loadDailyArticles(); return; }
+      if (!S.daily.articles.length && !S.daily.loading) {
+        if (S.vocabTest && S.vocabTest.level && S.daily.mode === 'live') { loadGradedTier(S.vocabTest.level); return; }
+        loadDailyArticles(); return;
+      }
       app.innerHTML = viewDaily();
       const dt = $('#daily-topic'); if (dt) dt.value = S.daily.topic;
     } else if (hash.startsWith('#/all')) {
@@ -644,7 +967,7 @@
   }
 
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-speak],[data-speak-slow],[data-open-root],[data-rcat],[data-ctype],[data-cq],[data-master],[data-spell-one],[data-spell-root],[data-iw],[data-az],[data-page],[data-act]');
+    const t = e.target.closest('[data-speak],[data-speak-slow],[data-open-root],[data-rcat],[data-ctype],[data-cq],[data-master],[data-spell-one],[data-spell-root],[data-iw],[data-rw],[data-add-study],[data-read-mode],[data-go-tier],[data-rquiz],[data-test-opt],[data-mtab],[data-mfilter],[data-del-mistake],[data-del-study],[data-az],[data-page],[data-act]');
     if (!t) return;
     if (t.dataset.speak) { Audio2.word(t.dataset.speak, false); return; }
     if (t.dataset.speakSlow) { Audio2.word(t.dataset.speakSlow, true); return; }
@@ -657,19 +980,125 @@
       const ok = t.dataset.ans === c.quiz.ans;
       t.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('right', 'wrong'));
       t.classList.add(ok ? 'right' : 'wrong');
-      $('#cq-' + c.id).innerHTML = `<div class="res ${ok ? 'ok' : 'no'}">${ok ? '✔ 选对了！' : '✘ 正确答案：<b>' + esc(c.quiz.ans) + '</b>。'} ${esc(c.quiz.why)}</div>`;
+      if (!ok) {
+        recordMistake({
+          id: 'conf:' + c.id,
+          kind: '近似词辨析',
+          word: c.quiz.ans,
+          prompt: c.quiz.q,
+          wrongAns: t.dataset.ans,
+          correctAns: c.quiz.ans,
+          why: c.quiz.why
+        });
+      }
+      $('#cq-' + c.id).innerHTML = `<div class="res ${ok ? 'ok' : 'no'}">${ok ? '✔ 选对了！' : '✘ 正确答案：<b>' + esc(c.quiz.ans) + '</b>（已自动记入错题本）。'} ${esc(c.quiz.why)}</div>`;
       return;
     }
     if (t.dataset.master) { toggleMaster(t.dataset.master); render(); return; }
-    if (t.dataset.spellOne) { nextSpell(t.dataset.spellOne); location.hash = '#/spell'; render(); return; }
+    if (t.dataset.spellOne) {
+      const k = t.dataset.spellOne;
+      if (BY_KEY[k] || S.studyWords[k]) S.spell.item = BY_KEY[k] || S.studyWords[k];
+      S.spell.done = false; S.spell.showHint = false; S.spell.lastInput = '';
+      location.hash = '#/spell'; render(); return;
+    }
     if (t.dataset.spellRoot) { S.spell.scope = 'root:' + t.dataset.spellRoot; nextSpell(); location.hash = '#/spell'; render(); return; }
     if (t.dataset.iw) { const v = BY_KEY[t.dataset.iw]; if (v) { S.daily.activeWord = v; Audio2.word(v.w); render(); } return; }
+    if (t.dataset.rw) { inspectAnyWord(t.dataset.rw); return; }
+    if (t.dataset.addStudy) {
+      const aw = S.daily.activeWord;
+      const art = S.daily.articles[S.daily.idx];
+      if (aw && aw.k === t.dataset.addStudy) { toggleStudyWord(aw, art ? art.title : '分级阅读'); render(); }
+      return;
+    }
+    if (t.dataset.readMode) {
+      const m = t.dataset.readMode;
+      if (m === 'live') { S.daily.mode = 'live'; loadDailyArticles(S.daily.topic); }
+      else loadGradedTier(m);
+      return;
+    }
+    if (t.dataset.goTier) { loadGradedTier(t.dataset.goTier); location.hash = '#/daily'; return; }
+    if (t.dataset.rquiz !== undefined) {
+      const qi = +t.dataset.rquiz, oi = +t.dataset.ropt;
+      const art = S.daily.articles[S.daily.idx];
+      if (!art || !art.quizzes || !art.quizzes[qi]) return;
+      const qz = art.quizzes[qi];
+      S.daily.quizAns[art.id + ':' + qi] = oi;
+      if (oi !== qz.ans) {
+        recordMistake({
+          id: 'read:' + art.id + ':' + qi,
+          kind: '阅读测验',
+          prompt: `《${art.title}》 ${qz.q}`,
+          wrongAns: qz.opts[oi],
+          correctAns: qz.opts[qz.ans],
+          why: qz.why
+        });
+      }
+      render();
+      return;
+    }
+    if (t.dataset.testOpt !== undefined) {
+      const run = S.testRun;
+      if (!run || run.finished) return;
+      const q = run.qs[run.idx];
+      if (q.chosen !== null) return;
+      const oi = +t.dataset.testOpt;
+      q.chosen = oi;
+      q.ok = q.opts[oi] === q.v.t;
+      if (!q.ok) {
+        recordMistake({
+          id: 'test:' + q.v.k,
+          kind: '词汇量评测',
+          word: q.v.w,
+          ipa: getIpa(q.v),
+          trans: q.v.t,
+          wrongAns: q.opts[oi],
+          correctAns: q.v.t,
+          why: '词汇量评测中选错该词释义，建议加入拼写与词根巩固。'
+        });
+      }
+      render();
+      return;
+    }
+    if (t.dataset.mtab) { S.mistakeTab = t.dataset.mtab; render(); return; }
+    if (t.dataset.mfilter) { S.mistakeFilter = t.dataset.mfilter; render(); return; }
+    if (t.dataset.delMistake) { removeMistake(t.dataset.delMistake); render(); return; }
+    if (t.dataset.delStudy) { delete S.studyWords[t.dataset.delStudy]; store.set('ielts8_study_words_v1', S.studyWords); render(); return; }
     if ('az' in t.dataset) { S.allLetter = t.dataset.az; S.allPage = 1; render(); return; }
     if (t.dataset.page) { S.allPage = Math.max(1, +t.dataset.page); render(); window.scrollTo(0, 0); return; }
 
     switch (t.dataset.act) {
       case 'accent': S.accent = S.accent === 'uk' ? 'us' : 'uk'; store.set('ielts8_accent', S.accent); render(); break;
       case 'settings': openSettings(); break;
+      case 'test-start': startVocabTest(); break;
+      case 'test-dk': {
+        const run = S.testRun;
+        if (!run || run.finished) break;
+        const q = run.qs[run.idx];
+        if (q.chosen !== null) break;
+        q.chosen = -1; q.ok = false;
+        recordMistake({
+          id: 'test:' + q.v.k,
+          kind: '词汇量评测',
+          word: q.v.w,
+          ipa: getIpa(q.v),
+          trans: q.v.t,
+          wrongAns: '不认识',
+          correctAns: q.v.t,
+          why: '词汇量评测中标记为不认识，已自动收录进错题本。'
+        });
+        render();
+        break;
+      }
+      case 'test-next': {
+        const run = S.testRun;
+        if (!run) break;
+        if (run.idx + 1 < run.qs.length) { run.idx++; render(); Audio2.word(run.qs[run.idx].v.w); }
+        else finishVocabTest();
+        break;
+      }
+      case 'go-mistakes': location.hash = '#/mistakes'; break;
+      case 'spell-wrongs': S.spell.scope = 'wrongs'; nextSpell(); location.hash = '#/spell'; render(); break;
+      case 'spell-study': S.spell.scope = 'study'; nextSpell(); location.hash = '#/spell'; render(); break;
       case 'toggle-ipa': S.spell.hideIpa = !S.spell.hideIpa; render(); break;
       case 'spell-hint': S.spell.showHint = true; render(); break;
       case 'spell-check': checkSpell(); break;
@@ -677,7 +1106,7 @@
       case 'daily-next':
         if (S.daily.articles.length > 1) {
           S.daily.idx = (S.daily.idx + 1) % S.daily.articles.length;
-          S.daily.activeWord = null; S.daily.draft = ''; S.daily.aiHtml = '';
+          S.daily.activeWord = null; S.daily.draft = ''; S.daily.aiHtml = ''; S.daily.quizAns = {};
           render();
         }
         break;
