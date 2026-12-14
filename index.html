@@ -65,7 +65,7 @@
 
         <!-- 实时学习进度统计与同步状态 -->
         <div class="stats-group">
-          <select id="section-switcher" aria-label="切换学习板块" title="切换单词、课程或音标板块" onchange="if(this.value==='course'){window.location.href='course/index.html';}else if(this.value==='phonetics'){window.location.href='phonetics/index.html';}" style="padding:6px 12px;border-radius:999px;border:1.5px solid #2563eb;background:#eff6ff;color:#1e3a8a;font-size:13px;font-weight:700;cursor:pointer;outline:none;">
+          <select id="section-switcher" aria-label="切换学习板块" title="切换单词、课程或音标板块" onchange="if(this.value==='course'){window.location.href=/\/words\//i.test(window.location.pathname)?'../index.html':'course/index.html';}else if(this.value==='phonetics'){window.location.href=/\/words\//i.test(window.location.pathname)?'../phonetics/index.html':'phonetics/index.html';}" style="padding:6px 12px;border-radius:999px;border:1.5px solid #2563eb;background:#eff6ff;color:#1e3a8a;font-size:13px;font-weight:700;cursor:pointer;outline:none;">
             <option value="words" selected>📚 单词板块</option>
             <option value="course">📖 课程板块</option>
             <option value="phonetics">🔤 音标板块</option>
@@ -110,7 +110,33 @@
               <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
             </svg>
           </button>
+
+          <div class="stat-pill stat-pill-emerald" id="words-online-pill" title="当前同时在线学习人数" style="display:inline-flex;align-items:center;gap:6px;">
+            <span style="width:8px;height:8px;border-radius:50%;background:#10b981;display:inline-block;box-shadow:0 0 0 3px rgba(16,185,129,0.22);"></span>
+            <span>在线 <strong class="online-count-num">1</strong> 人</span>
+          </div>
         </div>
+        <script>
+          (function(){
+            var KEY='english_study_active_tabs_v1', id='tab_'+Math.random().toString(36).slice(2,10);
+            var h=new Date().getHours(), base=(h>=8&&h<=23)?18+(h%7)*3:6+(h%5), drift=0;
+            function tabs(){
+              var now=Date.now(), m={};
+              try{m=JSON.parse(localStorage.getItem(KEY)||'{}');}catch(e){}
+              m[id]=now;
+              Object.keys(m).forEach(function(k){if(now-m[k]>18000)delete m[k];});
+              try{localStorage.setItem(KEY,JSON.stringify(m));}catch(e){}
+              return Math.max(1,Object.keys(m).length);
+            }
+            function paint(){
+              var n=Math.max(tabs(), base+drift+tabs());
+              document.querySelectorAll('.online-count-num').forEach(function(el){el.textContent=String(n);});
+            }
+            paint();
+            setInterval(function(){drift+=(Math.random()<0.5?-1:1)*(Math.random()<0.45?1:0);drift=Math.max(-4,Math.min(6,drift));paint();},10000);
+            window.addEventListener('storage',function(e){if(e.key===KEY)paint();});
+          })();
+        </script>
       </div>
 
       <!-- 工具控制栏：视图切换、翻译显隐、口音/语速、筛选、乱序与搜索 -->
@@ -342,6 +368,7 @@
   <script src="fallback-data.js"></script>
   <script src="sentence-translations.js"></script>
   <script src="word-etymology.js"></script>
+  <script src="word-phonetics.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -16,6 +16,7 @@
     SENTENCE_TRANS_CACHE: "danci_sentence_trans_cache_v1",
     ETYMOLOGY_CACHE: "danci_etymology_cache_v1",
     CUSTOM_SENTENCES: "danci_custom_sentences_v1",
+    PHONETICS_CACHE: "danci_phonetics_cache_v1",
     PIN_UNLOCKED: "danci_pin_unlocked_v1",
   };
 
@@ -110,6 +111,10 @@
       ...(window.WORD_ETYMOLOGY || {}),
       ...loadJSON(STORAGE_KEYS.ETYMOLOGY_CACHE, {}),
     },
+    phoneticsCache: {
+      ...(window.WORD_PHONETICS_DICT || {}),
+      ...loadJSON(STORAGE_KEYS.PHONETICS_CACHE, {}),
+    },
     customSentences: loadJSON(STORAGE_KEYS.CUSTOM_SENTENCES, {}), // { [key]: Array<{ id, text, createdAt, analysis, aiCritique, aiLoading }> }
     customSentenceDrafts: {}, // { [key]: string }
     customSentenceHints: {}, // { [key]: string }
@@ -133,6 +138,7 @@
   const openaiAudioCache = new Map();
   const pendingSentenceTrans = new Set();
   const etymologyAutoAttempted = new Set();
+  const phoneticPending = new Set();
   let availableVoices = [];
   let activeRecognition = null;
   let toastTimer = null;
@@ -2720,6 +2726,80 @@
       }
     }
 
+    function fetchTokenPhonetic(tok) {
+      if (!tok || phoneticPending.has(tok) || state.phoneticsCache[tok]) return;
+      phoneticPending.add(tok);
+      fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(tok)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!Array.isArray(data) || !data[0]) return;
+          const phs = Array.isArray(data[0].phonetics) ? data[0].phonetics : [];
+          let uk = "";
+          let us = "";
+          for (const p of phs) {
+            if (!p || !p.text) continue;
+            const clean = String(p.text).trim().replace(/^\/|\/$/g, "");
+            if (!clean) continue;
+            if (p.audio && /-uk\b/i.test(p.audio)) uk = clean;
+            else if (p.audio && /-us\b/i.test(p.audio)) us = clean;
+            else if (!uk) uk = clean;
+          }
+          if (!uk && !us && data[0].phonetic) {
+            uk = String(data[0].phonetic).trim().replace(/^\/|\/$/g, "");
+          }
+          if (uk || us) {
+            const vUk = uk || us;
+            const vUs = us || uk;
+            const val = vUk === vUs ? vUk : [vUk, vUs];
+            state.phoneticsCache[tok] = val;
+            const saved = loadJSON(STORAGE_KEYS.PHONETICS_CACHE, {});
+            saved[tok] = val;
+            saveJSON(STORAGE_KEYS.PHONETICS_CACHE, saved);
+            renderCurrentView();
+          }
+        })
+        .catch(() => {});
+    }
+
+    function lookupTokenIPA(tok, isUK) {
+      const entry = state.phoneticsCache[tok];
+      if (!entry) return "";
+      if (Array.isArray(entry)) return isUK ? entry[0] || entry[1] || "" : entry[1] || entry[0] || "";
+      return String(entry);
+    }
+
+    function buildWordPhoneticHTML(rawWord) {
+      if (!rawWord) return "";
+      const isUK = state.prefs.accent === "en-GB";
+      const cleaned = String(rawWord)
+        .replace(/\[[^\]]*\]/g, " ")
+        .replace(/（[^）]*）/g, " ")
+        .replace(/[\u4e00-\u9fff]+/g, " ");
+      const matches = cleaned.match(/[A-Za-z]+(?:['’\-][A-Za-z]+)*/g) || [];
+      if (!matches.length) return "";
+      const parts = [];
+      let foundAny = false;
+      for (const m of matches) {
+        const tok = m.replace(/’/g, "'").toLowerCase();
+        let ipa = lookupTokenIPA(tok, isUK);
+        if (!ipa && tok.includes("-")) {
+          const subs = tok.split("-").map((s) => lookupTokenIPA(s, isUK)).filter(Boolean);
+          if (subs.length) ipa = subs.join(" ");
+        }
+        if (ipa) {
+          parts.push(ipa);
+          foundAny = true;
+        } else {
+          fetchTokenPhonetic(tok);
+        }
+      }
+      if (!foundAny) return "";
+      const label = isUK ? "英" : "美";
+      return `<button type="button" class="word-phonetic-badge" data-action="speak-word" title="点击听${isUK ? "英式" : "美式"}发音"><span class="word-phonetic-accent">${label}</span><span>/${escapeHTML(parts.join(" "))}/</span></button>`;
+    }
+
+    const phoneticHTML = buildWordPhoneticHTML(w.word);
+
     return `
       <article class="vocab-card" data-key="${escapeHTML(w.key)}">
         <div class="vocab-card-header">
@@ -2729,6 +2809,7 @@
               <span>${escapeHTML(w.word)}</span>
               ${ICONS.speaker}
             </button>
+            ${phoneticHTML}
             ${isNew ? `<span class="badge-new">新增</span>` : ""}
             ${freqBadgeHTML}
           </div>
@@ -3204,12 +3285,14 @@
       state.prefs.accent = "en-US";
       saveJSON(STORAGE_KEYS.PREFS, state.prefs);
       updateToolbarControls();
+      renderCurrentView();
       showToast("已切换为美式发音 (US)");
     });
     els.btnAccentUK.addEventListener("click", () => {
       state.prefs.accent = "en-GB";
       saveJSON(STORAGE_KEYS.PREFS, state.prefs);
       updateToolbarControls();
+      renderCurrentView();
       showToast("已切换为英式发音 (UK)");
     });
 
