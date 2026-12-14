@@ -779,7 +779,7 @@
         <button class="pri" data-act="daily-grade" ${D.aiLoading ? 'disabled' : ''}>${D.aiLoading ? '🤖 AI 批改中…' : '🤖 AI 批改与参考译文'}</button>
         <button data-act="daily-ref" ${D.aiLoading ? 'disabled' : ''}>📖 直接看参考译文与词汇精讲</button>
       </div>
-      ${D.aiHtml ? `<div class="ai-out">${D.aiHtml}</div>` : ''}
+      ${D.aiHtml ? D.aiHtml : ''}
     </section></div></main>`;
     return h;
   }
@@ -845,33 +845,92 @@
     return h + '</main>';
   }
 
+  function parseAiJson(raw) {
+    if (!raw) return null;
+    const cleaned = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    try { return JSON.parse(cleaned); } catch {}
+    const m = cleaned.match(/\{[\s\S]*\}/);
+    if (m) { try { return JSON.parse(m[0]); } catch {} }
+    return null;
+  }
+
+  function renderStructuredAIReport(obj, refOnly) {
+    if (!obj || typeof obj !== 'object') return '';
+    let h = '<div class="ai-report">';
+    if (!refOnly && typeof obj.score === 'number') {
+      const sc = Math.max(0, Math.min(100, Math.round(obj.score)));
+      const ringCls = sc >= 85 ? '' : sc >= 70 ? 'mid' : 'low';
+      h += `<div class="ai-score-banner">
+        <div class="ai-ring ${ringCls}" style="--v:${sc}"><span>${sc}</span></div>
+        <div>
+          <span class="ai-band">${esc(obj.band || (sc >= 85 ? '约 IELTS 7.5–8.0 水平' : sc >= 70 ? '约 IELTS 6.5–7.0 水平' : '约 IELTS 5.5–6.0 水平'))}</span>
+          <p class="ai-summary">${esc(obj.summary || '')}</p>
+        </div>
+      </div>`;
+    } else if (obj.summary) {
+      h += `<div class="ai-sec"><div class="ai-sec-title">💡 文本结构与翻译要点</div><p style="margin:0;font-size:14px;color:#334155">${esc(obj.summary)}</p></div>`;
+    }
+
+    if (!refOnly && Array.isArray(obj.fixes) && obj.fixes.length) {
+      h += `<div class="ai-sec"><div class="ai-sec-title">🔍 逐条纠错与地道改译（${obj.fixes.length} 处）</div>` +
+        obj.fixes.map(f => `<div class="ai-fix-item">
+          ${f.source ? `<div class="ai-fix-src"><b>原文：</b>${esc(f.source)}</div>` : ''}
+          <div class="ai-fix-cmp">
+            ${f.yours ? `<div class="ai-fix-bad">✘ 你的译法：${esc(f.yours)}</div>` : ''}
+            ${f.better ? `<div class="ai-fix-good">✔ 建议改译：${esc(f.better)}</div>` : ''}
+          </div>
+          ${f.reason ? `<div class="ai-fix-why">💡 ${esc(f.reason)}</div>` : ''}
+        </div>`).join('') + '</div>';
+    }
+
+    const refs = Array.isArray(obj.reference) ? obj.reference : (obj.reference ? [String(obj.reference)] : []);
+    if (refs.length) {
+      h += `<div class="ai-sec"><div class="ai-sec-title">📖 8 分信达雅参考译文（逐段）</div>` +
+        refs.map((p, i) => `<div class="ai-ref-p"><div class="ai-ref-num">第 ${i + 1} 段</div><div>${esc(p)}</div></div>`).join('') + '</div>';
+    }
+
+    if (Array.isArray(obj.vocab) && obj.vocab.length) {
+      h += `<div class="ai-sec"><div class="ai-sec-title">🎯 文中高频雅思 8 分词汇语境精讲</div><div class="ai-vocab-grid">` +
+        obj.vocab.map(v => `<div class="ai-vcard">
+          <div class="ai-vcard-top">
+            <span class="ai-vcard-w" data-speak="${esc(v.word || '')}" title="点击朗读">🔊 ${esc(v.word || '')}</span>
+            <span class="ai-vcard-zh">${esc(v.meaning || '')}</span>
+          </div>
+          ${v.collocation ? `<div class="ai-vcard-col">${esc(v.collocation)}</div>` : ''}
+          ${v.note ? `<div class="ai-vcard-note">${esc(v.note)}</div>` : ''}
+        </div>`).join('') + '</div></div>';
+    }
+    return h + '</div>';
+  }
+
   async function runDailyAI(refOnly) {
     const D = S.daily, art = D.articles[D.idx];
     if (!art) return;
     const ta = $('#daily-ta');
     if (ta) D.draft = ta.value;
     if (!refOnly && (!D.draft || D.draft.trim().length < 10)) {
-      D.aiHtml = '<span style="color:var(--no)">请先输入至少 10 个字的中文翻译，或点击「直接看参考译文与词汇精讲」。</span>';
+      D.aiHtml = '<div class="res no">请先输入至少 10 个字的中文翻译，或点击「直接看参考译文与词汇精讲」。</div>';
       render(); return;
     }
     D.aiLoading = true;
     render();
     try {
-      const ieltsTop = (art.ieltsWords || []).slice(0, 12).map(v => v.w).join(', ');
-      const enText = art.paragraphs.join('\n\n');
+      const ieltsTop = (art.ieltsWords || []).slice(0, 10).map(v => v.w).join(', ');
+      const enText = art.paragraphs.map((p, i) => `[P${i + 1}] ${p}`).join('\n\n');
       const sys = refOnly
-        ? '你是资深雅思 8 分阅读与翻译名师。请提供：1) 信达雅的逐段中文参考译文；2) 文中 6-8 个关键雅思 8 分词汇的语境精准译法与写作复用搭配。用清晰 Markdown 输出。'
-        : '你是资深雅思 8 分阅读与翻译名师。请对学生的英译中作答进行专业批改，用清晰 Markdown 输出：1) **综合评分（0-100）**与总体评价；2) **误译/漏译/生硬处逐条纠正**；3) **8分水平参考译文**；4) **文中关键雅思词汇语境解析**。';
+        ? '你是资深雅思8分阅读与翻译名师。请严格返回合法 JSON（不要输出任何多余解释或Markdown代码块外文字），结构如下：{"summary":"一句话总结文章主旨与翻译难点","reference":["第1段信达雅中文译文","第2段中文译文"],"vocab":[{"word":"英文词","meaning":"文中精准中文义","collocation":"雅思写作高分搭配","note":"一句语境解析"}]}。vocab 选 6 个最有价值的雅思8分词。'
+        : '你是资深雅思8分阅读与翻译名师。请对学生的英译中作答进行专业批改，严格返回合法 JSON（不要输出多余文字），结构如下：{"score":85,"band":"约 IELTS 7.5 水平","summary":"2句话总评亮点与主要提升方向","fixes":[{"source":"英文原句片段","yours":"学生原译法","better":"更地道改译","reason":"简明原因"}],"reference":["第1段8分参考译文","第2段参考译文"],"vocab":[{"word":"英文词","meaning":"文中精准中文义","collocation":"雅思写作搭配","note":"语境解析"}]}。fixes 给 3-5 条最关键的纠错，vocab 给 6 个核心词。';
       const user = refOnly
         ? `文章标题：${art.title}\n\n英文原文：\n${enText}\n\n文中雅思词汇：${ieltsTop}`
         : `文章标题：${art.title}\n\n英文原文：\n${enText}\n\n文中雅思词汇：${ieltsTop}\n\n学生中文翻译：\n${D.draft}`;
       const reply = await callLLM([{ role: 'system', content: sys }, { role: 'user', content: user }]);
-      D.aiHtml = md(reply);
-      const todayKey = new Date().toISOString().slice(0, 10) + ':' + D.idx;
-      S.dailyDone[todayKey] = { title: art.title, trans: D.draft, ai: D.aiHtml };
+      const parsed = parseAiJson(reply);
+      D.aiHtml = parsed ? renderStructuredAIReport(parsed, refOnly) : `<div class="ai-out">${md(reply)}</div>`;
+      const saveKey = D.mode === 'live' ? (new Date().toISOString().slice(0, 10) + ':' + D.idx) : ('graded:' + art.id);
+      S.dailyDone[saveKey] = { title: art.title, trans: D.draft, ai: D.aiHtml };
       store.set('ielts8_daily_done', S.dailyDone);
     } catch (err) {
-      D.aiHtml = '<span style="color:var(--no)">AI 请求失败：' + esc(err.message) + '</span>';
+      D.aiHtml = '<div class="res no">AI 请求失败：' + esc(err.message) + '（请稍后重试）</div>';
     }
     D.aiLoading = false;
     render();
