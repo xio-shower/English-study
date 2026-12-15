@@ -63,7 +63,7 @@
     mistakeFilter: 'all',
     testRun: null, // active test session
     spell: { scope: 'tier1', hideIpa: false, showHint: false, item: null, done: false, ok: 0, n: 0 },
-    daily: { mode: 'L3', topic: 'all', loading: false, articles: [], batchOffset: 0, idx: 0, err: '', activeWord: null, draft: '', aiHtml: '', aiLoading: false, quizAns: {}, hideText: false, rate: 0.9, playing: false, paused: false, playParaIdx: -1 }
+    daily: { mode: 'L3', topic: 'all', loading: false, articles: [], batchOffset: 0, idx: 0, err: '', notice: '', activeWord: null, draft: '', aiHtml: '', aiLoading: false, quizAns: {}, hideText: false, rate: 0.9, playing: false, paused: false, playParaIdx: -1 }
   };
 
   const getIpa = v => (S.accent === 'uk' ? (v.uk || v.us || '') : (v.us || v.uk || ''));
@@ -425,17 +425,31 @@
     S.daily.hideText = (lv === 'L1' || lv === 'L2'); // L1 & L2 default to blind-listening mode!
     S.daily.loading = true;
     S.daily.err = '';
+    S.daily.notice = '';
     render();
     try {
       const qs = 'level=' + encodeURIComponent(lv) + (forceRefresh ? '&refresh=1&t=' + Date.now() : '');
-      const r = await fetch('/api/ielts/daily-article?' + qs);
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const data = await r.json();
-      if (!data.articles || !data.articles.length) throw new Error('empty');
+      const endpoints = ['/api/ielts/daily-article?' + qs];
+      if (!/english-study-puce\.vercel\.app/i.test(location.hostname || '')) {
+        endpoints.push('https://english-study-puce.vercel.app/api/ielts/daily-article?' + qs);
+      }
+      let data = null;
+      for (const ep of endpoints) {
+        try {
+          const r = await fetch(ep);
+          if (r.ok) {
+            const j = await r.json();
+            if (j && j.articles && j.articles.length) { data = j; break; }
+          }
+        } catch {}
+      }
+      if (!data) throw new Error('all endpoints failed');
       const enriched = data.articles.map(a => ({ ...a, ieltsWords: scanArticleIelts(a) }));
       S.daily.articles = enriched;
       if (forceRefresh) {
-        S.daily.batchOffset = Math.floor(Math.random() * Math.max(1, enriched.length));
+        S.daily.batchOffset = ((S.daily.batchOffset || 0) + 3) % Math.max(1, enriched.length);
+        const now = new Date().toTimeString().slice(0, 8);
+        S.daily.notice = `✅ 语料已于 ${now} 手动更新：已从外刊源实时拉取 ${enriched.length} 篇最新千字语料，并切换为全新一组 3 篇文章。`;
       } else {
         const dayNum = parseInt(getTodayStr().replace(/-/g, ''), 10);
         S.daily.batchOffset = (dayNum * 3) % Math.max(1, enriched.length);
@@ -447,7 +461,7 @@
       S.daily.articles = baseList.map(a => ({ ...a, wordCount: a.paragraphs.join(' ').split(/\s+/).length, ieltsWords: scanArticleIelts(a) }));
       S.daily.batchOffset = 0;
       S.daily.idx = 0;
-      S.daily.err = '当前环境未连接实时外刊接口，已加载内置离线语料。在 Vercel 在线链接中可实时抓取 1000 词左右的 The Conversation UK 真人学术外刊。';
+      S.daily.err = '未能连接到实时外刊后端接口，已回退到内置离线语料。请检查网络后重试，或点击「📝 导入自定义文章」。';
     }
     S.daily.loading = false;
     S.daily.activeWord = null;
@@ -883,6 +897,7 @@
       '</div>';
 
     if (D.err) h += `<div class="res mid" style="margin-bottom:14px">${esc(D.err)}</div>`;
+    if (D.notice) h += `<div class="res ok" style="margin-bottom:14px">${esc(D.notice)}</div>`;
 
     if (D.loading || !art) {
       h += '<div class="box" style="text-align:center;padding:40px">🌐 正在从 The Conversation UK 抓取 ~1,000 词最新原版文章并匹配雅思词汇…</div>' + renderTimelineHTML() + '</main>';
