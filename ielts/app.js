@@ -63,7 +63,7 @@
     mistakeFilter: 'all',
     testRun: null, // active test session
     spell: { scope: 'tier1', hideIpa: false, showHint: false, item: null, done: false, ok: 0, n: 0 },
-    daily: { mode: 'live', topic: 'all', loading: false, articles: [], batchOffset: 0, idx: 0, err: '', activeWord: null, draft: '', aiHtml: '', aiLoading: false, quizAns: {} }
+    daily: { mode: 'L3', topic: 'all', loading: false, articles: [], batchOffset: 0, idx: 0, err: '', activeWord: null, draft: '', aiHtml: '', aiLoading: false, quizAns: {}, hideText: false, rate: 0.9, playing: false, paused: false, playParaIdx: -1 }
   };
 
   const getIpa = v => (S.accent === 'uk' ? (v.uk || v.us || '') : (v.us || v.uk || ''));
@@ -317,42 +317,137 @@
   }
 
   function loadGradedTier(level) {
-    S.daily.mode = level;
-    S.daily.loading = false;
-    S.daily.err = '';
-    const list = GRADED.filter(g => g.level === level).map(a => ({ ...a, ieltsWords: scanArticleIelts(a) }));
-    S.daily.articles = list.length ? list : GRADED.map(a => ({ ...a, ieltsWords: scanArticleIelts(a) }));
-    S.daily.batchOffset = 0;
-    S.daily.idx = 0;
-    S.daily.activeWord = null;
-    S.daily.quizAns = {};
-    syncDailySavedState();
-    render();
+    loadDailyArticles(level, false);
   }
 
-  async function loadDailyArticles(topic) {
+  /* ---------------- Full-Article Paragraph Audio Player ---------------- */
+  const Player = {
+    session: 0,
+    stop() {
+      this.session++;
+      Audio2.stop();
+      S.daily.playing = false;
+      S.daily.paused = false;
+      S.daily.playParaIdx = -1;
+    },
+    playFrom(idx) {
+      const trio = getTodayThreeArticles();
+      const art = trio[S.daily.idx] || trio[0];
+      if (!art || !art.paragraphs || !art.paragraphs.length) return;
+      if (!('speechSynthesis' in window)) { alert('当前浏览器不支持朗读功能'); return; }
+      this.stop();
+      const sid = ++this.session;
+      const paras = art.paragraphs;
+      let cur = Math.max(0, Math.min(idx, paras.length - 1));
+      S.daily.playing = true;
+      S.daily.paused = false;
+
+      const speakOne = () => {
+        if (sid !== this.session) return;
+        if (cur >= paras.length) {
+          S.daily.playing = false; S.daily.paused = false; S.daily.playParaIdx = -1;
+          render(); return;
+        }
+        S.daily.playParaIdx = cur;
+        render();
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(paras[cur]);
+        const lang = S.accent === 'uk' ? 'en-GB' : 'en-US';
+        u.lang = lang;
+        u.rate = S.daily.rate || 0.9;
+        const vs = speechSynthesis.getVoices();
+        const v = vs.find(x => x.lang === lang && /Natural|Online|Google/i.test(x.name)) || vs.find(x => x.lang === lang) || vs.find(x => /^en/.test(x.lang));
+        if (v) u.voice = v;
+        u.onend = () => {
+          if (sid !== this.session) return;
+          cur++;
+          speakOne();
+        };
+        u.onerror = () => {
+          if (sid !== this.session) return;
+          S.daily.playing = false; S.daily.paused = false; render();
+        };
+        speechSynthesis.speak(u);
+      };
+      speakOne();
+    },
+    togglePause() {
+      if (!('speechSynthesis' in window)) return;
+      if (!S.daily.playing) { this.playFrom(Math.max(0, S.daily.playParaIdx)); return; }
+      if (S.daily.paused) { speechSynthesis.resume(); S.daily.paused = false; render(); }
+      else { speechSynthesis.pause(); S.daily.paused = true; render(); }
+    }
+  };
+
+  function openCustomArticleModal() {
+    const d = document.createElement('div');
+    d.className = 'modal';
+    d.innerHTML = `<div class="mbox" style="width:min(560px,94vw)">
+      <h3>📝 手动导入自定义英语文章</h3>
+      <p class="sub">粘贴任意约 1000 词的英文文章，自动高亮雅思 8 分词，支持盲听朗读与逐句翻译精批。</p>
+      <label>文章标题<input id="ca-title" placeholder="例如：How Climate Policy Shapes Urban Design"></label>
+      <label>来源名称（可选）<input id="ca-src" placeholder="例如：The Economist / BBC / 自定义语料"></label>
+      <label>原文链接（可选）<input id="ca-link" placeholder="https://..."></label>
+      <label>英文正文（段落之间空一行）<textarea id="ca-body" class="ta" style="min-height:160px" placeholder="粘贴英文正文..."></textarea></label>
+      <div class="mbtn"><button class="pri" data-ca="save">导入并开始学习</button><button data-ca="close">取消</button></div>
+    </div>`;
+    document.body.appendChild(d);
+    d.onclick = e => {
+      const act = e.target.dataset.ca;
+      if (e.target === d || act === 'close') { d.remove(); return; }
+      if (act === 'save') {
+        const title = ($('#ca-title', d).value || '').trim() || '自定义精读文章';
+        const src = ($('#ca-src', d).value || '').trim() || '自定义导入语料';
+        const link = ($('#ca-link', d).value || '').trim();
+        const body = ($('#ca-body', d).value || '').trim();
+        const paras = body.split(/\n+/).map(s => s.trim()).filter(s => s.length > 10);
+        if (!paras.length) { alert('请先粘贴英文正文'); return; }
+        const wc = paras.join(' ').split(/\s+/).filter(Boolean).length;
+        const art = { id: 'custom-' + Date.now(), level: S.daily.mode, title, source: src, link, paragraphs: paras, wordCount: wc, quizzes: [] };
+        art.ieltsWords = scanArticleIelts(art);
+        Player.stop();
+        S.daily.articles = [art].concat(S.daily.articles);
+        S.daily.batchOffset = 0;
+        S.daily.idx = 0;
+        S.daily.activeWord = null;
+        S.daily.draft = '';
+        S.daily.aiHtml = '';
+        d.remove();
+        render();
+      }
+    };
+  }
+
+  async function loadDailyArticles(levelOrTopic, forceRefresh) {
+    Player.stop();
+    const lv = ['L1', 'L2', 'L3', 'L4'].includes(levelOrTopic) ? levelOrTopic : (S.daily.mode || 'L3');
+    S.daily.mode = lv;
+    S.daily.hideText = (lv === 'L1' || lv === 'L2'); // L1 & L2 default to blind-listening mode!
     S.daily.loading = true;
     S.daily.err = '';
-    S.daily.topic = topic || S.daily.topic;
     render();
     try {
-      const r = await fetch('/api/ielts/daily-article?topic=' + encodeURIComponent(S.daily.topic));
+      const qs = 'level=' + encodeURIComponent(lv) + (forceRefresh ? '&refresh=1&t=' + Date.now() : '');
+      const r = await fetch('/api/ielts/daily-article?' + qs);
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const data = await r.json();
       if (!data.articles || !data.articles.length) throw new Error('empty');
-      const enriched = data.articles.map(a => {
-        const ieltsWords = scanArticleIelts(a);
-        return { ...a, ieltsWords };
-      }).sort((a, b) => b.ieltsWords.length - a.ieltsWords.length);
+      const enriched = data.articles.map(a => ({ ...a, ieltsWords: scanArticleIelts(a) }));
       S.daily.articles = enriched;
-      const dayNum = parseInt(getTodayStr().replace(/-/g, ''), 10);
-      S.daily.batchOffset = (dayNum * 3) % Math.max(1, enriched.length);
+      if (forceRefresh) {
+        S.daily.batchOffset = Math.floor(Math.random() * Math.max(1, enriched.length));
+      } else {
+        const dayNum = parseInt(getTodayStr().replace(/-/g, ''), 10);
+        S.daily.batchOffset = (dayNum * 3) % Math.max(1, enriched.length);
+      }
       S.daily.idx = 0;
     } catch (e) {
-      S.daily.articles = FALLBACK_ARTICLES.map(a => ({ ...a, ieltsWords: scanArticleIelts(a) }));
+      const fb = GRADED.filter(g => g.level === lv);
+      const baseList = fb.length ? fb : FALLBACK_ARTICLES;
+      S.daily.articles = baseList.map(a => ({ ...a, wordCount: a.paragraphs.join(' ').split(/\s+/).length, ieltsWords: scanArticleIelts(a) }));
       S.daily.batchOffset = 0;
       S.daily.idx = 0;
-      S.daily.err = '当前环境未连接实时外刊接口（本地离线或静态托管），已自动加载内置雅思 8 分精选学术外刊。在 Vercel 链接打开可每天自动抓取 The Guardian / The Conversation 实时文章。';
+      S.daily.err = '当前环境未连接实时外刊接口，已加载内置离线语料。在 Vercel 在线链接中可实时抓取 1000 词左右的 The Conversation UK 真人学术外刊。';
     }
     S.daily.loading = false;
     S.daily.activeWord = null;
@@ -763,44 +858,43 @@
         </div>`).join('') + '</div></div>').join('') + '</section>';
   }
 
-  /* ---------------- View 4: Graded Reading (3/day) & Daily Translation ---------------- */
+  /* ---------------- View 4: Graded Listening (L1-L2) & Reading (L3-L4), ~1000 words, 3/day ---------------- */
   function viewDaily() {
     const D = S.daily;
     const trio = getTodayThreeArticles();
     const art = trio[D.idx] || trio[0];
     const todayDoneCnt = trio.filter(a => isReadToday(a)).length;
     const recTier = S.vocabTest ? S.vocabTest.level : null;
+    const isListenTier = D.mode === 'L1' || D.mode === 'L2';
     let h = header('#/daily') + '<main class="wrap">';
-    h += `<div class="banner"><div><h1>📰 每日 3 篇分级阅读 · 生词学习 · 逐句翻译精批</h1>
-      <p>每个档次每天安排 <b>3 篇</b> 精读（均标注来源与原文链接），阅读记录自动写入下方时间轴。<b>点击文中或解析里的单词</b>均可一键加入生词本。</p></div>
+    h += `<div class="banner"><div><h1>📰 每日 3 篇分级精听与精读（每篇约 1,000 词）</h1>
+      <p><b>L1 / L2 主打盲听训练</b>（默认隐藏原文 + 连续朗读播放器），<b>L3 / L4 主打学术精读</b>（默认显示原文）；随时可点击<b>手动更新语料</b>或导入自定义文章。</p></div>
       <div class="stats-pills">${recTier ? `<span class="pill">推荐档次 <b>${recTier}</b></span>` : '<a href="#/test"><button class="pri">📊 先测词汇量定级</button></a>'}<span class="pill">今日进度 <b>${todayDoneCnt}/3</b> 篇</span><span class="pill">生词本 <b>${Object.keys(S.studyWords).length}</b></span></div></div>`;
 
     h += '<div class="bar">' +
-      TIERS.map(t => `<button class="chip ${D.mode === t.id ? 'on' : ''}" data-read-mode="${t.id}">${t.id} ${t.name.slice(3)}${recTier === t.id ? ' ★推荐' : ''}</button>`).join('') +
-      `<button class="chip ${D.mode === 'live' ? 'on' : ''}" data-read-mode="live">🌐 今日实时外刊 (3篇)</button>` +
-      (D.mode === 'live' ? `<select id="daily-topic">
-        <option value="all">全部综合（按雅思词密度优选）</option>
-        <option value="science">科学与研究 (Guardian)</option>
-        <option value="environment">环境与气候 (Guardian)</option>
-        <option value="technology">人工智能与科技 (Guardian)</option>
-        <option value="education">教育与学术 (Guardian)</option>
-        <option value="society">深度学术评论 (The Conversation)</option>
-        <option value="bbc">科学环境 (BBC News)</option>
-      </select><button data-act="daily-batch">🔄 换一批 (3篇)</button><button data-act="daily-reload">🌐 重新抓取</button>` : '') +
+      TIERS.map(t => {
+        const icon = (t.id === 'L1' || t.id === 'L2') ? '🎧' : '📖';
+        const tag = (t.id === 'L1' || t.id === 'L2') ? '听力' : '阅读';
+        return `<button class="chip ${D.mode === t.id ? 'on' : ''}" data-read-mode="${t.id}">${icon} ${t.id} ${tag}${recTier === t.id ? ' ★推荐' : ''}</button>`;
+      }).join('') +
+      `<button class="pri" data-act="daily-reload" ${D.loading ? 'disabled' : ''}>🔄 手动更新本档语料</button>` +
+      `<button data-act="daily-batch">🔀 换一批 (3篇)</button>` +
+      `<button data-act="custom-art">📝 导入自定义文章</button>` +
       '</div>';
 
     if (D.err) h += `<div class="res mid" style="margin-bottom:14px">${esc(D.err)}</div>`;
 
     if (D.loading || !art) {
-      h += '<div class="box" style="text-align:center;padding:40px">🌐 正在从外刊源抓取今日 3 篇英文文章并扫描雅思 8 分词汇…</div>' + renderTimelineHTML() + '</main>';
+      h += '<div class="box" style="text-align:center;padding:40px">🌐 正在从 The Conversation UK 抓取 ~1,000 词最新原版文章并匹配雅思词汇…</div>' + renderTimelineHTML() + '</main>';
       return h;
     }
 
     // Daily 3-article slot bar
     h += '<div class="daily-slots">' + trio.map((a, si) => {
       const done = isReadToday(a);
+      const wc = a.wordCount || a.paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
       return `<button class="slot-btn ${si === D.idx ? 'on' : ''} ${done ? 'done' : ''}" data-slot="${si}">
-        <div class="slot-top"><span>今日第 ${si + 1} 篇</span><span>${done ? '✓ 已读' : '待读'}</span></div>
+        <div class="slot-top"><span>今日第 ${si + 1} 篇 · 约 ${wc} 词</span><span>${done ? '✓ 已完成' : '待学习'}</span></div>
         <div class="slot-title">${esc(a.title)}</div>
         <div class="slot-src">📌 ${esc(a.source)}</div>
       </button>`;
@@ -808,32 +902,64 @@
 
     const ieltsList = art.ieltsWords || [];
     const readDone = isReadToday(art);
+    const wc = art.wordCount || art.paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
+    const estMin = Math.max(2, Math.round(wc / 150));
+
     h += '<div class="daily-grid">';
-    // Left: Article + Source bar + Click-any-word study popup + Reading quiz
+    // Left: Audio Player + Hide/Show Text + Article + Source bar
     h += `<section class="box">
       <div class="art-source-bar">
+        <span class="mode-tag ${isListenTier ? 'listen' : ''}">${isListenTier ? '🎧 听力训练档' : '📖 阅读训练档'}</span>
         <span>📌 <b>来源：</b>${esc(art.source)}</span>
-        <span>🎯 含 <b>${ieltsList.length}</b> 个雅思词</span>
+        <span>📝 <b>${wc}</b> 词（约 ${estMin} 分钟）</span>
+        <span>🎯 <b>${ieltsList.length}</b> 个雅思词</span>
         ${art.link ? `<a class="art-source-link" href="${esc(art.link)}" target="_blank" rel="noopener">🔗 原文来源链接 ↗</a>` : ''}
       </div>
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px">
         <h2 style="font-size:20px;line-height:1.35;margin:0">${esc(art.title)}</h2>
         <button class="${readDone ? 'ok' : ''}" style="flex-shrink:0;font-size:12.5px" data-act="mark-read">${readDone ? '✓ 今日已读' : '✓ 标记已读'}</button>
+      </div>
+      <div class="player-bar">
+        <button class="play-main" data-act="play-toggle">${D.playing ? (D.paused ? '▶ 继续播放' : '⏸ 暂停') : '▶ 播放全文'}</button>
+        <button data-act="play-prev" title="上一段">⏮</button>
+        <button data-act="play-replay" title="重读当前段">🔁</button>
+        <button data-act="play-next" title="下一段">⏭</button>
+        <button data-act="play-stop" title="停止">⏹</button>
+        <select id="play-rate" title="调节语速">
+          <option value="0.75">0.75x 慢速</option>
+          <option value="0.9">0.9x 适中</option>
+          <option value="1.0">1.0x 原速</option>
+          <option value="1.15">1.15x 倍速</option>
+        </select>
+        <button data-act="toggle-hide-text">${D.hideText ? '👁 显示原文' : '🙈 隐藏原文（盲听）'}</button>
+        <span class="player-status">${D.playing ? (D.paused ? '已暂停' : `正在朗读第 ${D.playParaIdx + 1} / ${art.paragraphs.length} 段`) : `共 ${art.paragraphs.length} 段`}</span>
       </div>`;
-    if (D.activeWord) {
-      const aw = D.activeWord;
-      const inStudy = !!S.studyWords[aw.k];
-      h += `<div class="popword"><div><b style="font-size:17px">${esc(aw.w)}</b> ${getIpa(aw) ? `<span class="wipa" data-speak="${esc(aw.w)}">/${esc(getIpa(aw))}/</span>` : ''}
-        <div style="font-size:13.5px;margin-top:3px">${esc(aw.t)}</div></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <button data-speak="${esc(aw.w)}">🔊 朗读</button>
-          <button class="${inStudy ? 'ok' : 'pri'}" data-add-study="${esc(aw.k)}">${inStudy ? '✓ 已在生词本' : '+ 加入生词学习本'}</button>
-          <button data-spell-one="${esc(aw.k)}">✍️ 拼写</button>
-        </div></div>`;
+
+    if (D.hideText) {
+      h += `<div class="blind-box">
+        <h3>🎧 盲听训练模式（原文已隐藏）</h3>
+        <p>适合 L1 / L2 阶段专攻雅思听力：先点击上方「▶ 播放全文」盲听，可在右侧输入听译或笔记，听完再点下方按钮核对原文与生词。</p>
+        <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap">
+          <button class="pri" data-act="play-toggle">${D.playing && !D.paused ? '⏸ 暂停播放' : '▶ 开始盲听播放'}</button>
+          <button data-act="toggle-hide-text">👁 显示原文核对</button>
+        </div>
+      </div>`;
     } else {
-      h += '<div class="sub" style="margin-bottom:10px">💡 提示：点击文章中<b>黄色雅思词</b>或<b>任意英文单词</b>，即可查词发音并「加入生词学习本」。</div>';
+      if (D.activeWord) {
+        const aw = D.activeWord;
+        const inStudy = !!S.studyWords[aw.k];
+        h += `<div class="popword"><div><b style="font-size:17px">${esc(aw.w)}</b> ${getIpa(aw) ? `<span class="wipa" data-speak="${esc(aw.w)}">/${esc(getIpa(aw))}/</span>` : ''}
+          <div style="font-size:13.5px;margin-top:3px">${esc(aw.t)}</div></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button data-speak="${esc(aw.w)}">🔊 朗读</button>
+            <button class="${inStudy ? 'ok' : 'pri'}" data-add-study="${esc(aw.k)}">${inStudy ? '✓ 已在生词本' : '+ 加入生词学习本'}</button>
+            <button data-spell-one="${esc(aw.k)}">✍️ 拼写</button>
+          </div></div>`;
+      } else {
+        h += '<div class="sub" style="margin-bottom:10px">💡 提示：点击文章中<b>黄色雅思词</b>或<b>任意英文单词</b>查词并加入生词本；点击每段末尾 🔊 可从该段起连续播放。</div>';
+      }
+      h += art.paragraphs.map((p, pi) => `<p class="art-p ${D.playParaIdx === pi ? 'speaking-p' : ''}">${highlightArticlePara(p)} <button style="padding:1px 7px;font-size:12px" data-play-from="${pi}" title="从本段开始播放">🔊</button></p>`).join('');
     }
-    h += art.paragraphs.map(p => `<p class="art-p">${highlightArticlePara(p)} <button style="padding:1px 7px;font-size:12px" data-speak="${esc(p)}" title="朗读本段">🔊</button></p>`).join('');
 
     if (art.quizzes && art.quizzes.length) {
       h += '<div class="rquiz"><h3 style="margin:0 0 10px">🧪 随文阅读理解与词汇小测（错题自动记入错题本）</h3>' +
@@ -852,22 +978,22 @@
         }).join('') + '</div>';
     }
 
-    if (ieltsList.length) {
+    if (ieltsList.length && !D.hideText) {
       h += `<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><b style="font-size:13.5px">🎯 本文出现的雅思词汇（点击查词并可加入生词学习本）：</b>
-        <div class="ielts-chips">${ieltsList.slice(0, 30).map(v => `<button data-iw="${esc(v.k)}">${esc(v.w)}${S.studyWords[v.k] ? ' ★' : ''}</button>`).join('')}</div></div>`;
+        <div class="ielts-chips">${ieltsList.slice(0, 36).map(v => `<button data-iw="${esc(v.k)}">${esc(v.w)}${S.studyWords[v.k] ? ' ★' : ''}</button>`).join('')}</div></div>`;
     }
     h += '</section>';
 
-    // Right: Translation studio + Scrollable structured AI grading
-    h += `<section class="box">
-      <h3>✍️ 你的中文翻译</h3>
-      <p class="sub">尝试把左侧文章翻译成通顺的中文，提交后生成<b>逐句间距解析</b>（下方限高滚动阅读，解析词汇可直接加入生词本）。</p>
-      <textarea id="daily-ta" class="ta" placeholder="在这里输入你的中文翻译...">${esc(D.draft)}</textarea>
+    // Right: Translation studio + Scrollable structured AI grading filling full card height
+    h += `<section class="box daily-trans-box">
+      <h3>✍️ ${isListenTier ? '你的听译 / 中文翻译' : '你的中文翻译'}</h3>
+      <p class="sub">输入你的中文翻译（长文可只翻译核心段落，AI 会按你翻译的内容批改并给出逐句精讲；下方撑满板块支持滚动）。</p>
+      <textarea id="daily-ta" class="ta" placeholder="在这里输入你的中文翻译或听译笔记...">${esc(D.draft)}</textarea>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
         <button class="pri" data-act="daily-grade" ${D.aiLoading ? 'disabled' : ''}>${D.aiLoading ? '🤖 AI 批改中…' : '🤖 AI 批改与逐句解析'}</button>
         <button data-act="daily-ref" ${D.aiLoading ? 'disabled' : ''}>📖 直接看逐句参考译文与精讲</button>
       </div>
-      ${D.aiHtml ? `<div class="ai-report-scroll">${D.aiHtml}</div>` : ''}
+      ${D.aiHtml ? `<div class="ai-report-host"><div class="ai-report-scroll">${D.aiHtml}</div></div>` : ''}
     </section></div>`;
     h += renderTimelineHTML() + '</main>';
     return h;
@@ -1025,10 +1151,10 @@
     render();
     try {
       const ieltsTop = (art.ieltsWords || []).slice(0, 10).map(v => v.w).join(', ');
-      const enText = art.paragraphs.map((p, i) => `[P${i + 1}] ${p}`).join('\n\n');
+      const enText = art.paragraphs.slice(0, 6).map((p, i) => `[P${i + 1}] ${p}`).join('\n\n');
       const sys = refOnly
-        ? '你是资深雅思8分阅读与翻译名师。请严格返回合法 JSON（不要输出多余文字），结构如下：{"summary":"一句话总结文章主旨与翻译难点","sentences":[{"en":"英文第1句","zh":"信达雅中文译文","note":"该句核心结构或词汇翻译解析"}],"vocab":[{"word":"英文词","meaning":"文中精准中文义","collocation":"雅思写作高分搭配","note":"一句语境解析"}]}。sentences 请按原文逐句拆分，vocab 选 6 个最有价值的雅思8分词。'
-        : '你是资深雅思8分阅读与翻译名师。请对学生的英译中作答进行专业批改，严格返回合法 JSON（不要输出多余文字），结构如下：{"score":85,"band":"约 IELTS 7.5 水平","summary":"2句话总评亮点与主要提升方向","fixes":[{"source":"英文原句片段","yours":"学生原译法","better":"更地道改译","reason":"简明原因"}],"sentences":[{"en":"英文第1句","zh":"8分参考中文译文","note":"该句翻译要点"}],"vocab":[{"word":"英文词","meaning":"文中精准中文义","collocation":"雅思写作搭配","note":"语境解析"}]}。fixes 给 3-5 条关键纠错，sentences 逐句给出参考译文与解析，vocab 给 6 个核心词。';
+        ? '你是资深雅思8分阅读与翻译名师。请严格返回合法 JSON（不要输出多余文字），结构如下：{"summary":"一句话总结文章主旨与翻译难点","sentences":[{"en":"英文核心句1","zh":"信达雅中文译文","note":"该句核心结构或词汇翻译解析"}],"vocab":[{"word":"英文词","meaning":"文中精准中文义","collocation":"雅思写作高分搭配","note":"一句语境解析"}]}。sentences 精选文中 6-8 个最具价值的句子逐句解析，vocab 选 6 个最有价值的雅思8分词。'
+        : '你是资深雅思8分阅读与翻译名师。请对学生的英译中作答进行专业批改，严格返回合法 JSON（不要输出多余文字），结构如下：{"score":85,"band":"约 IELTS 7.5 水平","summary":"2句话总评亮点与主要提升方向","fixes":[{"source":"英文原句片段","yours":"学生原译法","better":"更地道改译","reason":"简明原因"}],"sentences":[{"en":"英文核心句1","zh":"8分参考中文译文","note":"该句翻译要点"}],"vocab":[{"word":"英文词","meaning":"文中精准中文义","collocation":"雅思写作搭配","note":"语境解析"}]}。fixes 给 3-5 条关键纠错，sentences 给 6-8 个核心句逐句解析，vocab 给 6 个核心词。';
       const user = refOnly
         ? `文章标题：${art.title}\n\n英文原文：\n${enText}\n\n文中雅思词汇：${ieltsTop}`
         : `文章标题：${art.title}\n\n英文原文：\n${enText}\n\n文中雅思词汇：${ieltsTop}\n\n学生中文翻译：\n${D.draft}`;
@@ -1122,11 +1248,11 @@
       if (!S.spell.done && S.spell.item) setTimeout(() => Audio2.word(S.spell.item.w), 200);
     } else if (hash.startsWith('#/daily')) {
       if (!S.daily.articles.length && !S.daily.loading) {
-        if (S.vocabTest && S.vocabTest.level && S.daily.mode === 'live') { loadGradedTier(S.vocabTest.level); return; }
-        loadDailyArticles(); return;
+        const initLv = (S.vocabTest && S.vocabTest.level) ? S.vocabTest.level : (S.daily.mode || 'L3');
+        loadDailyArticles(initLv, false); return;
       }
       app.innerHTML = viewDaily();
-      const dt = $('#daily-topic'); if (dt) dt.value = S.daily.topic;
+      const pr = $('#play-rate'); if (pr) pr.value = String(S.daily.rate || 0.9);
     } else if (hash.startsWith('#/all')) {
       app.innerHTML = viewAll();
       const at = $('#all-tier'); if (at) at.value = S.allTier;
@@ -1136,8 +1262,9 @@
   }
 
   document.addEventListener('click', e => {
-    const t = e.target.closest('[data-speak],[data-speak-slow],[data-open-root],[data-rcat],[data-ctype],[data-cq],[data-master],[data-spell-one],[data-spell-root],[data-iw],[data-rw],[data-add-study],[data-add-ai-word],[data-slot],[data-tl-open],[data-read-mode],[data-go-tier],[data-rquiz],[data-test-opt],[data-mtab],[data-mfilter],[data-del-mistake],[data-del-study],[data-az],[data-page],[data-act]');
+    const t = e.target.closest('[data-speak],[data-speak-slow],[data-play-from],[data-open-root],[data-rcat],[data-ctype],[data-cq],[data-master],[data-spell-one],[data-spell-root],[data-iw],[data-rw],[data-add-study],[data-add-ai-word],[data-slot],[data-tl-open],[data-read-mode],[data-go-tier],[data-rquiz],[data-test-opt],[data-mtab],[data-mfilter],[data-del-mistake],[data-del-study],[data-az],[data-page],[data-act]');
     if (!t) return;
+    if (t.dataset.playFrom !== undefined) { Player.playFrom(+t.dataset.playFrom); return; }
     if (t.dataset.speak) { Audio2.word(t.dataset.speak, false); return; }
     if (t.dataset.speakSlow) { Audio2.word(t.dataset.speakSlow, true); return; }
     if (t.dataset.openRoot) { location.hash = '#/root/' + t.dataset.openRoot; return; }
@@ -1195,6 +1322,7 @@
       return;
     }
     if (t.dataset.slot !== undefined) {
+      Player.stop();
       S.daily.idx = +t.dataset.slot;
       S.daily.activeWord = null;
       S.daily.quizAns = {};
@@ -1319,6 +1447,7 @@
         break;
       }
       case 'daily-batch':
+        Player.stop();
         if (S.daily.articles.length > 3) {
           S.daily.batchOffset = (S.daily.batchOffset + 3) % S.daily.articles.length;
           S.daily.idx = 0; S.daily.activeWord = null; S.daily.quizAns = {};
@@ -1326,7 +1455,14 @@
           render();
         }
         break;
-      case 'daily-reload': loadDailyArticles(S.daily.topic); break;
+      case 'daily-reload': loadDailyArticles(S.daily.mode, true); break;
+      case 'custom-art': openCustomArticleModal(); break;
+      case 'toggle-hide-text': S.daily.hideText = !S.daily.hideText; render(); break;
+      case 'play-toggle': Player.togglePause(); break;
+      case 'play-prev': Player.playFrom(Math.max(0, (S.daily.playParaIdx > 0 ? S.daily.playParaIdx - 1 : 0))); break;
+      case 'play-replay': Player.playFrom(Math.max(0, S.daily.playParaIdx)); break;
+      case 'play-next': Player.playFrom(Math.max(0, S.daily.playParaIdx + 1)); break;
+      case 'play-stop': Player.stop(); render(); break;
       case 'daily-grade': runDailyAI(false); break;
       case 'daily-ref': runDailyAI(true); break;
     }
@@ -1354,7 +1490,10 @@
       return;
     }
     if (id === 'spell-scope') { S.spell.scope = e.target.value; nextSpell(); render(); }
-    if (id === 'daily-topic') { loadDailyArticles(e.target.value); }
+    if (id === 'play-rate') {
+      S.daily.rate = parseFloat(e.target.value) || 0.9;
+      if (S.daily.playing && !S.daily.paused) Player.playFrom(Math.max(0, S.daily.playParaIdx));
+    }
     if (id === 'all-tier') { S.allTier = e.target.value; S.allPage = 1; render(); }
   });
 

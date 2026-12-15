@@ -1,14 +1,30 @@
-// Vercel Serverless Function: Fetch daily authentic English articles (Guardian / The Conversation / BBC)
-// for IELTS Band 8 translation practice, with zero external dependencies.
+// Vercel Serverless Function: Fetch full ~900-1150 word authentic British English articles
+// from The Conversation UK (Creative Commons) and grade them into L1/L2 (Listening) & L3/L4 (Reading).
 
-const FEEDS = [
-  { topic: "science", label: "科技与科学 · The Guardian", url: "https://www.theguardian.com/science/rss" },
-  { topic: "environment", label: "环境与气候 · The Guardian", url: "https://www.theguardian.com/environment/rss" },
-  { topic: "technology", label: "人工智能与科技 · The Guardian", url: "https://www.theguardian.com/technology/rss" },
-  { topic: "education", label: "教育与学术 · The Guardian", url: "https://www.theguardian.com/education/rss" },
-  { topic: "society", label: "深度学术评论 · The Conversation", url: "https://theconversation.com/uk/articles.atom" },
-  { topic: "bbc", label: "科学环境 · BBC News", url: "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml" },
-];
+const FEEDS_BY_LEVEL = {
+  L1: [
+    { topic: "health", label: "The Conversation UK · Health & Lifestyle", url: "https://theconversation.com/uk/health/articles.atom" },
+    { topic: "education", label: "The Conversation UK · Education", url: "https://theconversation.com/uk/education/articles.atom" },
+  ],
+  L2: [
+    { topic: "education", label: "The Conversation UK · Education & Society", url: "https://theconversation.com/uk/education/articles.atom" },
+    { topic: "environment", label: "The Conversation UK · Environment", url: "https://theconversation.com/uk/environment/articles.atom" },
+  ],
+  L3: [
+    { topic: "environment", label: "The Conversation UK · Environment & Science", url: "https://theconversation.com/uk/environment/articles.atom" },
+    { topic: "technology", label: "The Conversation UK · Science & Tech", url: "https://theconversation.com/uk/technology/articles.atom" },
+  ],
+  L4: [
+    { topic: "technology", label: "The Conversation UK · Tech & Policy", url: "https://theconversation.com/uk/technology/articles.atom" },
+    { topic: "general", label: "The Conversation UK · Deep Commentary", url: "https://theconversation.com/uk/articles.atom" },
+  ],
+  all: [
+    { topic: "general", label: "The Conversation UK · Academic", url: "https://theconversation.com/uk/articles.atom" },
+    { topic: "environment", label: "The Conversation UK · Environment", url: "https://theconversation.com/uk/environment/articles.atom" },
+    { topic: "technology", label: "The Conversation UK · Technology", url: "https://theconversation.com/uk/technology/articles.atom" },
+    { topic: "health", label: "The Conversation UK · Health", url: "https://theconversation.com/uk/health/articles.atom" },
+  ],
+};
 
 function decodeEntities(str) {
   return String(str || "")
@@ -23,58 +39,73 @@ function decodeEntities(str) {
     .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
 }
 
-function stripTagsToParagraphs(html) {
+function extractParagraphsNear1000(html) {
   const decoded = decodeEntities(html);
-  const pMatches = decoded.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
-  let paras = [];
-  if (pMatches.length >= 2) {
-    paras = pMatches.map((p) =>
+  // Remove figure captions, scripts, styles, and "Read more:" promo boxes
+  const cleaned = decoded
+    .replace(/<(script|style|figure|figcaption|aside)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<img[^>]*>/gi, "");
+
+  const pMatches = cleaned.match(/<p\b[^>]*>[\s\S]*?<\/p>/gi) || [];
+  const rawParas = pMatches
+    .map((p) =>
       p
         .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
         .trim()
+    )
+    .filter(
+      (p) =>
+        p.length >= 40 &&
+        !/^(Read more|Continue reading|Sign up|Disclosure|Don’t have time|Want to learn|This article is republished|Get your news)/i.test(p)
     );
-  } else {
-    const plain = decoded
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li)>/gi, "\n")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/[ \t]+/g, " ");
-    paras = plain
-      .split(/\n+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+
+  // Target ~900-1150 words cleanly at paragraph boundaries
+  const paras = [];
+  let totalWords = 0;
+  for (const p of rawParas) {
+    const wc = p.split(/\s+/).filter(Boolean).length;
+    if (totalWords >= 950 && totalWords + wc > 1180) break;
+    paras.push(p);
+    totalWords += wc;
+    if (totalWords >= 1050) break;
   }
-  return paras
-    .filter((p) => p.length >= 45 && !/^Continue reading|^Read more|^Sign up|^Photograph:/i.test(p))
-    .slice(0, 4);
+  return { paragraphs: paras, wordCount: totalWords };
 }
 
-function parseRssOrAtom(xml, sourceLabel, topic) {
-  const items = [];
-  const isAtom = /<entry[\s>]/i.test(xml);
-  const blocks = xml.match(isAtom ? /<entry[\s>][\s\S]*?<\/entry>/gi : /<item[\s>][\s\S]*?<\/item>/gi) || [];
+function scoreDifficulty(paragraphs) {
+  const text = paragraphs.join(" ");
+  const words = text.match(/[A-Za-z]+/g) || [];
+  if (!words.length) return 5;
+  const avgWordLen = words.reduce((s, w) => s + w.length, 0) / words.length;
+  const longRatio = words.filter((w) => w.length >= 8).length / words.length;
+  const sents = text.split(/[.!?]+/).filter((s) => s.trim().length > 10).length || 1;
+  const avgSentLen = words.length / sents;
+  // Composite difficulty index (lower = easier L1/L2, higher = harder L3/L4)
+  return avgWordLen * 1.4 + longRatio * 18 + avgSentLen * 0.12;
+}
 
-  for (const b of blocks.slice(0, 12)) {
+function parseAtom(xml, sourceLabel, topic) {
+  const items = [];
+  const blocks = xml.match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
+  for (const b of blocks.slice(0, 20)) {
     const titleM = b.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const linkM = isAtom
-      ? b.match(/<link[^>]+href=["']([^"']+)["']/i)
-      : b.match(/<link[^>]*>([\s\S]*?)<\/link>/i);
-    const dateM = b.match(/<(?:pubDate|published|updated)[^>]*>([\s\S]*?)<\/(?:pubDate|published|updated)>/i);
+    const linkM =
+      b.match(/<link[^>]+rel=["']alternate["'][^>]+href=["']([^"']+)["']/i) ||
+      b.match(/<link[^>]+href=["']([^"']+)["']/i);
+    const dateM = b.match(/<(?:published|updated)[^>]*>([\s\S]*?)<\/(?:published|updated)>/i);
     const bodyM =
-      b.match(/<content:encoded[^>]*>([\s\S]*?)<\/content:encoded>/i) ||
       b.match(/<content[^>]*>([\s\S]*?)<\/content>/i) ||
-      b.match(/<description[^>]*>([\s\S]*?)<\/description>/i) ||
       b.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i);
 
     const title = decodeEntities(titleM ? titleM[1] : "").replace(/<[^>]+>/g, "").trim();
     const link = decodeEntities(linkM ? linkM[1] : "").trim();
-    const pubDate = decodeEntities(dateM ? dateM[1] : "").trim();
-    const paragraphs = stripTagsToParagraphs(bodyM ? bodyM[1] : "");
+    const pubDate = decodeEntities(dateM ? dateM[1] : "").slice(0, 10);
+    const { paragraphs, wordCount } = extractParagraphsNear1000(bodyM ? bodyM[1] : "");
 
-    const wordCount = paragraphs.join(" ").split(/\s+/).filter(Boolean).length;
-    if (title && paragraphs.length >= 1 && wordCount >= 35) {
-      items.push({ title, link, pubDate, source: sourceLabel, topic, paragraphs, wordCount });
+    if (title && paragraphs.length >= 4 && wordCount >= 550) {
+      const diff = scoreDifficulty(paragraphs);
+      items.push({ title, link, pubDate, source: sourceLabel, topic, paragraphs, wordCount, diff });
     }
   }
   return items;
@@ -83,37 +114,79 @@ function parseRssOrAtom(xml, sourceLabel, topic) {
 module.exports = async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-  res.setHeader("Cache-Control", "s-maxage=3600, stale-while-revalidate=7200");
 
   if (req.method === "OPTIONS") return res.status(204).end();
 
-  const topicReq = String((req.query && req.query.topic) || "all").toLowerCase();
-  const targets = topicReq === "all" ? FEEDS.slice(0, 4) : FEEDS.filter((f) => f.topic === topicReq);
-  const chosen = targets.length ? targets : [FEEDS[0]];
+  const level = String((req.query && req.query.level) || "all").toUpperCase();
+  const refresh = String((req.query && req.query.refresh) || "") === "1";
+
+  if (refresh) {
+    res.setHeader("Cache-Control", "no-store");
+  } else {
+    res.setHeader("Cache-Control", "s-maxage=1800, stale-while-revalidate=3600");
+  }
+
+  const feeds = FEEDS_BY_LEVEL[level] || FEEDS_BY_LEVEL.all;
 
   try {
     const results = await Promise.all(
-      chosen.map(async (feed) => {
+      feeds.map(async (feed) => {
         try {
           const r = await fetch(feed.url, {
             headers: {
               "User-Agent": "Mozilla/5.0 (compatible; IELTSDailyReader/1.0; +https://english-study-puce.vercel.app)",
-              Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml",
+              Accept: "application/atom+xml, application/xml, text/xml",
             },
           });
           if (!r.ok) return [];
           const xml = await r.text();
-          return parseRssOrAtom(xml, feed.label, feed.topic);
+          return parseAtom(xml, feed.label, feed.topic);
         } catch {
           return [];
         }
       })
     );
 
-    const articles = results.flat().sort((a, b) => b.wordCount - a.wordCount).slice(0, 20);
-    const today = new Date().toISOString().slice(0, 10);
-    return res.status(200).json({ date: today, count: articles.length, articles });
+    // Deduplicate by title
+    const seen = new Set();
+    let articles = [];
+    for (const a of results.flat()) {
+      const k = a.title.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        articles.push(a);
+      }
+    }
+
+    // Sort by difficulty suitable for the requested tier:
+    // L1 & L2 -> easier readability first (ideal for listening!)
+    // L3 & L4 -> higher academic complexity first (ideal for reading!)
+    if (level === "L1") {
+      articles.sort((a, b) => a.diff - b.diff);
+    } else if (level === "L2") {
+      articles.sort((a, b) => Math.abs(a.diff - 10.5) - Math.abs(b.diff - 10.5));
+    } else if (level === "L3") {
+      articles.sort((a, b) => Math.abs(a.diff - 12.2) - Math.abs(b.diff - 12.2));
+    } else if (level === "L4") {
+      articles.sort((a, b) => b.diff - a.diff);
+    } else {
+      // Closest to 1000 words first
+      articles.sort((a, b) => Math.abs(a.wordCount - 1000) - Math.abs(b.wordCount - 1000));
+    }
+
+    // Tag each article with its target level
+    const finalArticles = articles.slice(0, 18).map((a) => ({
+      ...a,
+      level: ["L1", "L2", "L3", "L4"].includes(level) ? level : "实时外刊",
+    }));
+
+    return res.status(200).json({
+      date: new Date().toISOString().slice(0, 10),
+      level,
+      count: finalArticles.length,
+      articles: finalArticles,
+    });
   } catch (err) {
-    return res.status(502).json({ error: err && err.message ? err.message : "Failed to fetch daily articles" });
+    return res.status(502).json({ error: err && err.message ? err.message : "Failed to fetch articles" });
   }
 };
