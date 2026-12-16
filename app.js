@@ -956,13 +956,16 @@
 
   async function callAiChat(messages, temperature = 0.3) {
     const cfg = state.ttsConfig || {};
-    const apiKey = (cfg.openaiApiKey || "").trim();
-    const baseUrl = (cfg.openaiBaseUrl || DEFAULT_AI_CONFIG.openaiBaseUrl).trim().replace(/\/+$/, "");
+    // Strip any stray whitespace or non-ASCII chars that would cause fetch() header TypeError
+    let apiKey = String(cfg.openaiApiKey || "").replace(/[^\x21-\x7E]/g, "").trim();
+    if (!apiKey) apiKey = DEFAULT_AI_CONFIG.openaiApiKey;
+    let baseUrl = String(cfg.openaiBaseUrl || DEFAULT_AI_CONFIG.openaiBaseUrl)
+      .replace(/[^\x21-\x7E]/g, "")
+      .trim()
+      .replace(/\/+$/, "");
+    if (!/^https?:\/\//i.test(baseUrl)) baseUrl = DEFAULT_AI_CONFIG.openaiBaseUrl;
     const chatModel =
-      (cfg.openaiChatModel || DEFAULT_AI_CONFIG.openaiChatModel).trim() || DEFAULT_AI_CONFIG.openaiChatModel;
-    if (!apiKey) {
-      throw new Error("未配置 API Key，请先在右上角设置中填写");
-    }
+      String(cfg.openaiChatModel || DEFAULT_AI_CONFIG.openaiChatModel).trim() || DEFAULT_AI_CONFIG.openaiChatModel;
 
     const payload = JSON.stringify({
       model: chatModel,
@@ -985,6 +988,7 @@
     }
 
     let resp = null;
+    const errors = [];
     for (const pUrl of proxyUrls) {
       try {
         const r = await fetch(pUrl, {
@@ -996,8 +1000,9 @@
           resp = r;
           break;
         }
-      } catch {
-        // try next proxy
+        errors.push(`${pUrl} -> HTTP ${r ? r.status : "null"}`);
+      } catch (e) {
+        errors.push(`${pUrl} -> ${e && e.message ? e.message : String(e)}`);
       }
     }
 
@@ -1008,10 +1013,9 @@
           headers: buildHeaders(false),
           body: payload,
         });
-      } catch {
-        throw new Error(
-          `网络请求被拦截或连接失败（请检查网络，或直接访问 https://english-study-puce.vercel.app/）`
-        );
+      } catch (e) {
+        errors.push(`direct -> ${e && e.message ? e.message : String(e)}`);
+        throw new Error(`AI 请求失败（${errors.join(" | ")}）`);
       }
     }
 
