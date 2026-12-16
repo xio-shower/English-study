@@ -247,6 +247,7 @@
       '<option value="course">📖 课程板块</option>' +
       '<option value="phonetics" selected>🔤 音标板块</option>' +
       '<option value="ielts">🎯 雅思8分词汇</option>' +
+      '<option value="book">📘 原版电子书</option>' +
       '</select>' +
       '<span>48 国际音标 · 发音与拼写</span></div>' +
       '<nav>' + tabs.map(t => '<a href="' + t[0] + '" class="' + (active === t[0] ? 'on' : '') + '">' + t[1] + '</a>').join('') + '</nav>' +
@@ -517,6 +518,7 @@
     if (id === 'section-switcher') {
       const v = e.target.value;
       if (v === 'ielts') { location.href = '../ielts/index.html'; return; }
+      if (v === 'book') { location.href = '../book/index.html'; return; }
       if (v === 'words' || v === 'course') {
         fetch('../course/index.html', { method: 'HEAD' })
           .then(r => {

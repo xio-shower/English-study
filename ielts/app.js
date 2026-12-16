@@ -508,6 +508,7 @@
       '<option value="course">📖 课程板块</option>' +
       '<option value="phonetics">🔤 音标板块</option>' +
       '<option value="ielts" selected>🎯 雅思8分词汇</option>' +
+      '<option value="book">📘 原版电子书</option>' +
       '</select><span>雅思 8 分全量词汇</span></div>' +
       '<nav>' + tabs.map(t => `<a href="${t[0]}" class="${active === t[0] ? 'on' : ''}">${t[1]}</a>`).join('') + '</nav>' +
       '<div class="tools"><span class="prog">已掌握 <b>' + masteredCnt + '</b>/' + VOCAB.length + '</span>' +
@@ -1494,6 +1495,7 @@
     if (id === 'section-switcher') {
       const v = e.target.value;
       if (v === 'phonetics') { location.href = '../phonetics/index.html'; return; }
+      if (v === 'book') { location.href = '../book/index.html'; return; }
       if (v === 'words' || v === 'course') {
         fetch('../course/index.html', { method: 'HEAD' })
           .then(r => {

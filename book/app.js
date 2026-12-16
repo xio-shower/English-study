@@ -1,0 +1,638 @@
+/* 《Business Thinking for Designers》在线电子书
+   - 自动记录阅读位置（章节 + 精确段落）与书签
+   - 鼠标划词选中段落 → 旁边悬浮出现翻译输入框 → AI 批改解析
+   - 自动提取错词/短语并一键写入 Google 表格（Apps Script Webhook + 一键复制兜底）
+*/
+(function () {
+  'use strict';
+
+  const BOOK = window.BOOK_DATA || { title: 'Business Thinking for Designers', author: 'Ryan Rumsey', chapters: [] };
+  const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Ho3WWDmm6kod9JoKVz87UOcsje7fBaWclRo2QbGO9-c/edit?gid=0#gid=0';
+
+  const $ = (s, el) => (el || document).querySelector(s);
+  const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+  };
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $('#toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  /* ---------------- Persistent Reader State ---------------- */
+  const posSaved = store.get('btfd_reader_pos_v1', { chapIdx: 0, blockId: '' });
+  const S = {
+    chapIdx: Math.min(Math.max(0, posSaved.chapIdx || 0), Math.max(0, BOOK.chapters.length - 1)),
+    lastBlockId: posSaved.blockId || '',
+    bookmark: store.get('btfd_bookmark_v1', null), // { chapIdx, blockId, snippet }
+    notes: store.get('btfd_block_notes_v1', {}),   // { blockId: { score, ref, draft } }
+    pendingRows: store.get('btfd_pending_sheet_rows_v1', []), // [{ word, translation, sentence, tip, synced }]
+    webhookUrl: store.get('btfd_sheet_webhook_v1', ''),
+    theme: store.get('btfd_theme_v1', 'warm'), // 'warm' | 'light' | 'dark'
+    fontSize: store.get('btfd_fs_v1', 17),
+    accent: store.get('btfd_accent_v1', 'uk'),
+    sidebarOpen: false,
+    // Active floating popover state
+    sel: { open: false, text: '', blockId: '', rect: null, draft: '', loading: false, ai: null, err: '', syncing: false }
+  };
+
+  function applyTheme() {
+    document.body.classList.remove('theme-light', 'theme-dark');
+    if (S.theme === 'light') document.body.classList.add('theme-light');
+    if (S.theme === 'dark') document.body.classList.add('theme-dark');
+    document.documentElement.style.setProperty('--fs', S.fontSize + 'px');
+  }
+  applyTheme();
+
+  function savePos(chapIdx, blockId) {
+    S.chapIdx = chapIdx;
+    if (blockId) S.lastBlockId = blockId;
+    store.set('btfd_reader_pos_v1', { chapIdx: S.chapIdx, blockId: S.lastBlockId, ts: Date.now() });
+  }
+
+  /* ---------------- Audio ---------------- */
+  function speak(text) {
+    if (!text) return;
+    if ('speechSynthesis' in window) {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      const lang = S.accent === 'uk' ? 'en-GB' : 'en-US';
+      u.lang = lang; u.rate = 0.92;
+      const vs = speechSynthesis.getVoices();
+      const v = vs.find(x => x.lang === lang && /Natural|Online|Google/i.test(x.name)) || vs.find(x => x.lang === lang) || vs.find(x => /^en/.test(x.lang));
+      if (v) u.voice = v;
+      speechSynthesis.speak(u);
+    }
+  }
+  if ('speechSynthesis' in window) speechSynthesis.getVoices();
+
+  /* ---------------- Shared AI Caller (Vercel 60s Proxy) ---------------- */
+  const CFG_KEY = 'nce2_ai_config_v1';
+  const WORDS_CFG_KEY = 'danci_tts_config_v1';
+  const DEFAULT_AI = { preset: 'bandao', baseUrl: 'https://sub.bandaoapi.com/v1', model: 'deepseek-v4.1-flash', apiKey: 'sk-6abe6f41c66a11f5260c52c5dfa24cbbe272f8b29938a3cef976146973255ce5' };
+  function getAiCfg() {
+    const c = store.get(CFG_KEY, null);
+    if (c && c.apiKey && c.apiKey.trim()) return c;
+    const w = store.get(WORDS_CFG_KEY, null);
+    if (w && w.openaiApiKey && w.openaiApiKey.trim()) {
+      return { baseUrl: (w.openaiBaseUrl || DEFAULT_AI.baseUrl).trim(), model: (w.openaiChatModel || DEFAULT_AI.model).trim(), apiKey: w.openaiApiKey.trim() };
+    }
+    return { ...DEFAULT_AI };
+  }
+  async function callLLM(messages) {
+    const c = getAiCfg();
+    const base = c.baseUrl.replace(/\/+$/, '');
+    const body = JSON.stringify({ model: c.model, messages, temperature: 0.3 });
+    const auth = 'Bearer ' + c.apiKey.trim();
+    const endpoints = [];
+    if (location.protocol === 'http:' || location.protocol === 'https:') {
+      if (!/\.github\.io$/i.test(location.hostname)) endpoints.push('/api/ai/chat/completions');
+      if (!/english-study-puce\.vercel\.app/i.test(location.hostname)) endpoints.push('https://english-study-puce.vercel.app/api/ai/chat/completions');
+    }
+    for (const ep of endpoints) {
+      try {
+        const r = await fetch(ep, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth, 'X-Target-Base': base }, body });
+        if (r.ok) { const j = await r.json(); return j.choices[0].message.content; }
+        if (r.status !== 404 && r.status !== 405) {
+          throw new Error('API ' + r.status + ': ' + (await r.text()).slice(0, 180));
+        }
+      } catch (err) {
+        if (/^API \d+/.test(err.message)) throw err;
+      }
+    }
+    const r = await fetch(base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth }, body });
+    if (!r.ok) throw new Error('API ' + r.status + ': ' + (await r.text()).slice(0, 180));
+    const j = await r.json();
+    return j.choices[0].message.content;
+  }
+  function parseJson(raw) {
+    if (!raw) return null;
+    const s = String(raw).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    try { return JSON.parse(s); } catch {}
+    const m = s.match(/\{[\s\S]*\}/);
+    if (m) { try { return JSON.parse(m[0]); } catch {} }
+    return null;
+  }
+
+  /* ---------------- Google Sheets Sync ---------------- */
+  const APPS_SCRIPT_CODE = `function doPost(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+  var data = JSON.parse(e.postData.contents);
+  var rows = data.rows || [];
+  var added = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (!r.word) continue;
+    sheet.appendRow([r.word || "", r.translation || "", r.sentence || "", r.tip || ""]);
+    added++;
+  }
+  return ContentService
+    .createTextOutput(JSON.stringify({ ok: true, added: added }))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+
+  async function pushRowsToGoogleSheet(rows) {
+    if (!S.webhookUrl) throw new Error('NO_WEBHOOK');
+    const endpoints = [];
+    if (!/\.github\.io$/i.test(location.hostname)) endpoints.push('/api/sheets/append');
+    if (!/english-study-puce\.vercel\.app/i.test(location.hostname)) endpoints.push('https://english-study-puce.vercel.app/api/sheets/append');
+    for (const ep of endpoints) {
+      const r = await fetch(ep, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ webhookUrl: S.webhookUrl, rows })
+      });
+      if (r.ok) return await r.json();
+      if (r.status !== 404 && r.status !== 405) {
+        const txt = await r.text();
+        throw new Error(txt.slice(0, 200));
+      }
+    }
+    throw new Error('无法连接表格写入代理接口');
+  }
+
+  function copyRowsAsTSV(rows) {
+    const tsv = rows.map(r => [r.word, r.translation, r.sentence, r.tip].map(x => String(x || '').replace(/[\t\r\n]+/g, ' ').trim()).join('\t')).join('\n');
+    navigator.clipboard.writeText(tsv).then(() => toast('已复制 ' + rows.length + ' 条错词，打开 Google 表格末尾 Ctrl+V 即可粘贴成 4 列！')).catch(() => prompt('请手动复制以下内容（制表符分隔，可直接粘贴到表格）：', tsv));
+  }
+
+  function addPendingRows(rows, markSynced) {
+    const exist = new Set(S.pendingRows.map(r => (r.word || '').toLowerCase()));
+    rows.forEach(r => {
+      const k = (r.word || '').toLowerCase();
+      if (!k) return;
+      if (!exist.has(k)) {
+        S.pendingRows.unshift({ ...r, synced: !!markSynced, ts: Date.now() });
+        exist.add(k);
+      } else if (markSynced) {
+        const hit = S.pendingRows.find(x => (x.word || '').toLowerCase() === k);
+        if (hit) hit.synced = true;
+      }
+    });
+    store.set('btfd_pending_sheet_rows_v1', S.pendingRows);
+  }
+
+  /* ---------------- Floating Popover Positioning & Rendering ---------------- */
+  const floatEl = $('#float-studio');
+
+  function positionFloat(rect) {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const fw = Math.min(440, vw * 0.94);
+    let left, top;
+    if (vw >= 1120 && rect) {
+      // Place cleanly to the right of the selected paragraph if space allows
+      const rightSpace = vw - rect.right;
+      if (rightSpace >= fw + 20) {
+        left = rect.right + 14;
+        top = Math.max(66, Math.min(rect.top - 10, vh - 460));
+      } else {
+        left = vw - fw - 16;
+        top = Math.max(66, Math.min(rect.bottom + 10, vh - 460));
+      }
+    } else if (rect) {
+      left = Math.max(12, Math.min(rect.left, vw - fw - 12));
+      top = Math.min(rect.bottom + 12, vh - 380);
+      if (top < 66) top = 66;
+    } else {
+      left = Math.max(12, vw - fw - 20);
+      top = 74;
+    }
+    floatEl.style.left = Math.round(left) + 'px';
+    floatEl.style.top = Math.round(top) + 'px';
+  }
+
+  function openFloatForSelection(text, blockId, rect) {
+    S.sel = {
+      open: true,
+      text: text.trim(),
+      blockId: blockId || '',
+      rect: rect || null,
+      draft: (blockId && S.notes[blockId] && S.notes[blockId].draft) ? S.notes[blockId].draft : '',
+      loading: false,
+      ai: (blockId && S.notes[blockId] && S.notes[blockId].ai) ? S.notes[blockId].ai : null,
+      err: '',
+      syncing: false
+    };
+    renderFloat();
+    positionFloat(rect);
+    const ta = $('#fs-ta');
+    if (ta) setTimeout(() => ta.focus(), 50);
+  }
+
+  function closeFloat() {
+    S.sel.open = false;
+    floatEl.classList.add('hidden');
+  }
+
+  function renderFloat() {
+    if (!S.sel.open) { floatEl.classList.add('hidden'); return; }
+    floatEl.classList.remove('hidden');
+    const st = S.sel;
+    let h = `<div class="fs-head"><span>✍️ 划词翻译 · AI 批改 & 错词入表</span><button data-fs="close">✕ 关闭</button></div><div class="fs-body">`;
+    h += `<div class="fs-src">${esc(st.text)}</div>`;
+    h += `<div class="fs-btns"><button data-fs="speak" style="font-size:12px">🔊 朗读选中内容</button>
+      ${st.blockId ? `<button data-fs="bookmark" style="font-size:12px">🔖 标记书签</button>` : ''}</div>`;
+    h += `<textarea id="fs-ta" class="fs-ta" placeholder="输入你对上面这段英文的中文翻译（Ctrl+Enter 快速提交 AI 批改）...">${esc(st.draft)}</textarea>`;
+    h += `<div class="fs-btns">
+      <button class="pri" data-fs="grade" ${st.loading ? 'disabled' : ''}>${st.loading ? '🤖 AI 批改与提取错词中…' : '🤖 AI 批改并提取错词'}</button>
+      <button data-fs="ref" ${st.loading ? 'disabled' : ''}>📖 直接解析参考译文</button>
+    </div>`;
+
+    if (st.err) h += `<div class="ai-fix">${esc(st.err)}</div>`;
+
+    if (st.ai) {
+      const a = st.ai;
+      h += `<div class="ai-card">`;
+      if (typeof a.score === 'number') {
+        h += `<div class="ai-score"><span class="ai-sc-num">${a.score} 分</span><span style="font-size:12.5px;color:var(--mute)">${esc(a.summary || '')}</span></div>`;
+      } else if (a.summary) {
+        h += `<div style="font-size:13px;color:var(--mute);margin-bottom:6px">${esc(a.summary)}</div>`;
+      }
+      if (a.reference) {
+        h += `<div class="ai-ref"><b>参考译文：</b>${esc(a.reference)}</div>`;
+      }
+      if (Array.isArray(a.fixes) && a.fixes.length) {
+        h += a.fixes.map(f => `<div class="ai-fix">✘ ${esc(f.yours || f.source || '')} → <b>✔ ${esc(f.better || '')}</b><br><span style="color:#475569">${esc(f.reason || '')}</span></div>`).join('');
+      }
+      if (Array.isArray(a.mistakes) && a.mistakes.length) {
+        h += `<div style="margin-top:8px;font-weight:700;font-size:13px">📌 提取的错词 / 重点短语（勾选写入 Google 表格）：</div><div class="mistake-list">` +
+          a.mistakes.map((m, mi) => `<label class="m-row"><input type="checkbox" class="m-chk" data-mi="${mi}" checked><div>
+            <div class="m-word">${esc(m.word)}</div>
+            <div><b>释义：</b>${esc(m.translation)}</div>
+            <div style="color:#475569;margin-top:2px"><b>雅思复用：</b>${esc(m.tip || '')}</div>
+          </div></label>`).join('') +
+          `</div><div class="fs-btns" style="margin-top:8px">
+            <button class="pri" data-fs="push-sheet" ${st.syncing ? 'disabled' : ''}>${st.syncing ? '☁️ 写入中…' : (S.webhookUrl ? '📥 一键写入 Google 表格' : '📥 记录错词 & 配置表格自动写入')}</button>
+            <button data-fs="copy-tsv">📋 复制为表格行</button>
+          </div>`;
+      }
+      h += `</div>`;
+    }
+    h += `</div>`;
+    floatEl.innerHTML = h;
+  }
+
+  async function runFloatAI(refOnly) {
+    const ta = $('#fs-ta');
+    if (ta) S.sel.draft = ta.value;
+    if (!refOnly && (!S.sel.draft || S.sel.draft.trim().length < 2)) {
+      S.sel.err = '请先输入你的中文翻译，或点击「直接解析参考译文」。';
+      renderFloat(); return;
+    }
+    S.sel.loading = true; S.sel.err = ''; renderFloat();
+    try {
+      const sys = refOnly
+        ? '你是资深英语商业阅读与雅思名师。请严格返回合法 JSON：{"summary":"一句话点明核心句意","reference":"信达雅中文参考译文","mistakes":[{"word":"英文核心词或短语","translation":"精准中文释义","sentence":"该词所在的英文原句","tip":"【写作/口语·话题】一句雅思高分复用英文例句"}]}。mistakes 挑出 2-4 个最值得记入单词本的高价值词汇或搭配。'
+        : '你是资深英语精读与雅思翻译名师。请批改学生对《Business Thinking for Designers》选段的中文翻译，并自动挑出学生译错、漏译或理解偏差的英文单词/短语。严格返回合法 JSON：{"score":82,"summary":"2句话总评","reference":"信达雅中文参考译文","fixes":[{"yours":"学生原译错处","better":"建议改译","reason":"原因解析"}],"mistakes":[{"word":"学生译错或漏译的英文词/短语","translation":"书中准确中文义（可括号注明非“误译”）","sentence":"该词所在的英文原句","tip":"【写作/口语·话题】一句雅思高分复用英文例句"}]}。';
+      const user = refOnly
+        ? `英文选段：\n${S.sel.text}`
+        : `英文选段：\n${S.sel.text}\n\n学生中文翻译：\n${S.sel.draft}`;
+      const raw = await callLLM([{ role: 'system', content: sys }, { role: 'user', content: user }]);
+      const parsed = parseJson(raw);
+      if (!parsed) throw new Error('AI 返回格式解析失败，请重试');
+      S.sel.ai = parsed;
+      if (S.sel.blockId) {
+        S.notes[S.sel.blockId] = { score: parsed.score, ref: parsed.reference, draft: S.sel.draft, ai: parsed };
+        store.set('btfd_block_notes_v1', S.notes);
+        renderMain();
+      }
+    } catch (e) {
+      S.sel.err = 'AI 请求失败：' + e.message;
+    }
+    S.sel.loading = false;
+    renderFloat();
+  }
+
+  async function handlePushCheckedMistakes(copyOnly) {
+    const a = S.sel.ai;
+    if (!a || !Array.isArray(a.mistakes)) return;
+    const chks = Array.from(floatEl.querySelectorAll('.m-chk:checked')).map(el => +el.dataset.mi);
+    const rows = chks.map(i => a.mistakes[i]).filter(Boolean).map(m => ({
+      word: String(m.word || '').trim(),
+      translation: String(m.translation || '').trim(),
+      sentence: String(m.sentence || S.sel.text).trim(),
+      tip: String(m.tip || '').trim()
+    }));
+    if (!rows.length) { toast('请至少勾选 1 个错词'); return; }
+    if (copyOnly) {
+      addPendingRows(rows, false);
+      copyRowsAsTSV(rows);
+      renderTopOnly();
+      return;
+    }
+    if (!S.webhookUrl) {
+      addPendingRows(rows, false);
+      copyRowsAsTSV(rows);
+      openSheetModal(true);
+      renderTopOnly();
+      return;
+    }
+    S.sel.syncing = true; renderFloat();
+    try {
+      const res = await pushRowsToGoogleSheet(rows);
+      addPendingRows(rows, true);
+      toast(`✅ 已自动写入 ${res.added || rows.length} 条错词到 Google 表格！`);
+      renderTopOnly();
+    } catch (e) {
+      addPendingRows(rows, false);
+      S.sel.err = '写入 Google 表格失败：' + e.message + '（已暂存到本地错词队列，可点「复制为表格行」手动粘贴）';
+    }
+    S.sel.syncing = false; renderFloat();
+  }
+
+  /* ---------------- Modals: Google Sheets Sync & Pending Queue ---------------- */
+  function openSheetModal(fromPush) {
+    const unsynced = S.pendingRows.filter(r => !r.synced);
+    const d = document.createElement('div');
+    d.className = 'modal';
+    d.innerHTML = `<div class="mbox">
+      <h3>📊 Google 表格自动写入设置</h3>
+      ${fromPush ? '<div class="blk-note" style="margin-bottom:10px">✔ 刚才的错词已暂存并复制到剪贴板！配好下面 1 次自动写入链接后，以后点按钮会直接追加到你的 Google 表格末尾。</div>' : ''}
+      <p style="font-size:13.5px;color:var(--mute);margin:4px 0 10px">目标表格：<a href="${SHEET_URL}" target="_blank" rel="noopener">打开《Business Thinking for Designers》错题词汇表格 ↗</a></p>
+      <label>Google Apps Script Web App URL（配置一次永久生效）
+        <input id="wh-in" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(S.webhookUrl)}">
+      </label>
+      <div class="fs-btns" style="margin-top:8px">
+        <button class="pri" data-sm="save">保存链接</button>
+        ${unsynced.length ? `<button class="ok" data-sm="flush">☁️ 立即写入待同步的 ${unsynced.length} 条错词</button>` : ''}
+        ${S.pendingRows.length ? `<button data-sm="copy-all">📋 复制全部待同步 (${unsynced.length || S.pendingRows.length} 条)</button>` : ''}
+        <button data-sm="close">关闭</button>
+      </div>
+      <div id="sm-st" style="margin-top:8px;font-size:13px"></div>
+      <hr style="border:none;border-top:1px solid var(--line);margin:14px 0">
+      <div style="font-size:13px;font-weight:700">30 秒开通自动写入步骤（只需操作一次）：</div>
+      <ol style="font-size:12.5px;color:var(--mute);padding-left:18px;margin:6px 0">
+        <li>打开上面的 Google 表格，点顶部菜单 <b>扩展程序 → Apps Script</b>。</li>
+        <li>清空默认代码，粘贴下面这段脚本并保存：</li>
+      </ol>
+      <div class="codebox">${esc(APPS_SCRIPT_CODE)}</div>
+      <button data-sm="copy-code" style="font-size:12px">📋 一键复制脚本代码</button>
+      <ol start="3" style="font-size:12.5px;color:var(--mute);padding-left:18px;margin:6px 0">
+        <li>点右上角 <b>部署 → 新建部署 → 类型选「Web 应用」→ 谁可以访问选「任何人」→ 部署</b>。</li>
+        <li>复制生成的 <code>https://script.google.com/macros/s/.../exec</code> 粘贴到上面输入框保存即可！</li>
+      </ol>
+    </div>`;
+    document.body.appendChild(d);
+    d.onclick = async e => {
+      const m = e.target.dataset.sm;
+      if (e.target === d || m === 'close') { d.remove(); return; }
+      if (m === 'copy-code') { navigator.clipboard.writeText(APPS_SCRIPT_CODE).then(() => toast('已复制 Apps Script 代码')); }
+      if (m === 'save') {
+        S.webhookUrl = ($('#wh-in', d).value || '').trim();
+        store.set('btfd_sheet_webhook_v1', S.webhookUrl);
+        $('#sm-st', d).textContent = '已保存 ✔';
+        renderTopOnly();
+      }
+      if (m === 'copy-all') {
+        const list = unsynced.length ? unsynced : S.pendingRows;
+        copyRowsAsTSV(list);
+      }
+      if (m === 'flush') {
+        S.webhookUrl = ($('#wh-in', d).value || '').trim();
+        store.set('btfd_sheet_webhook_v1', S.webhookUrl);
+        $('#sm-st', d).textContent = '正在写入 Google 表格…';
+        try {
+          const res = await pushRowsToGoogleSheet(unsynced);
+          S.pendingRows.forEach(r => { r.synced = true; });
+          store.set('btfd_pending_sheet_rows_v1', S.pendingRows);
+          $('#sm-st', d).textContent = `✅ 成功写入 ${res.added || unsynced.length} 条错词到 Google 表格！`;
+          renderTopOnly();
+        } catch (err) {
+          $('#sm-st', d).textContent = '❌ 失败：' + err.message;
+        }
+      }
+    };
+  }
+
+  /* ---------------- Main Reader Render ---------------- */
+  const app = $('#app');
+
+  function topBarHTML() {
+    const unsynced = S.pendingRows.filter(r => !r.synced).length;
+    return `<header class="top">
+      <div class="brand">
+        <button data-act="toggle-toc" title="章节目录">☰ 目录</button>
+        <select id="section-switcher" class="section-switcher" aria-label="切换学习板块">
+          <option value="words">📚 单词板块</option>
+          <option value="course">📖 课程板块</option>
+          <option value="phonetics">🔤 音标板块</option>
+          <option value="ielts">🎯 雅思8分词汇</option>
+          <option value="book" selected>📘 原版电子书</option>
+        </select>
+        <span>Business Thinking for Designers</span>
+      </div>
+      <div class="tools">
+        <button data-act="jump-bk" title="回到上次书签/阅读位置">📍 回到阅读位置</button>
+        <button data-act="fs-down" title="缩小字号">A-</button>
+        <button data-act="fs-up" title="放大字号">A+</button>
+        <button data-act="theme" title="切换护眼/明亮/深色主题">${S.theme === 'dark' ? '🌙 深色' : S.theme === 'light' ? '☀️ 明亮' : '📜 护眼纸'}</button>
+        <button data-act="sheet-cfg">📊 表格同步${unsynced ? `<span class="badge-cnt">${unsynced}</span>` : (S.webhookUrl ? ' ✓' : '')}</button>
+        <a class="tbtn" href="${SHEET_URL}" target="_blank" rel="noopener">↗ Google 表格</a>
+      </div>
+    </header>`;
+  }
+
+  function renderTopOnly() {
+    const hdr = $('header.top');
+    if (hdr) hdr.outerHTML = topBarHTML();
+  }
+
+  function renderMain(scrollToBlockId) {
+    const chap = BOOK.chapters[S.chapIdx] || BOOK.chapters[0];
+    if (!chap) { app.innerHTML = '<p style="padding:40px">未加载到电子书数据</p>'; return; }
+    const wc = (chap.blocks.map(b => b.text).join(' ').split(/\s+/).filter(Boolean)).length;
+    let h = topBarHTML() + '<div class="layout">';
+
+    // Sidebar TOC
+    h += `<aside class="sidebar ${S.sidebarOpen ? 'open' : ''}"><h3>📑 全书目录（${BOOK.chapters.length} 节）</h3>` +
+      BOOK.chapters.map((c, idx) => {
+        const isBk = S.bookmark && S.bookmark.chapIdx === idx;
+        return `<button class="toc-btn ${idx === S.chapIdx ? 'on' : ''}" data-chap="${idx}">
+          <span class="toc-num">${esc(c.num)}${isBk ? ' 🔖' : ''}</span>
+          <span class="toc-title">${esc(c.title)}</span>
+          <span class="toc-meta">${c.blocks.length} 段</span>
+        </button>`;
+      }).join('') + '</aside>';
+
+    // Center reader
+    h += `<main class="reader-main"><article class="page-sheet">
+      <div class="chap-header">
+        <div class="chap-kicker">${esc(chap.num)} · 约 ${wc.toLocaleString()} 词</div>
+        <h1 class="chap-h1">${esc(chap.title)}</h1>
+        <div class="chap-tip">💡 <b>精读用法：</b>用鼠标划选任意句子或段落，旁边会自动悬浮翻译框 → 输入译文让 AI 批改并一键把错词写入你的 Google 表格；页面滚动自动记忆阅读进度。</div>
+      </div>`;
+
+    h += chap.blocks.map(b => {
+      const isBk = (S.bookmark && S.bookmark.blockId === b.id) || (!S.bookmark && S.lastBlockId === b.id);
+      const note = S.notes[b.id];
+      const cls = `blk blk-${b.type}${isBk ? ' is-bookmark' : ''}${note ? ' is-translated' : ''}`;
+      return `<div class="${cls}" data-bid="${esc(b.id)}">
+        <div class="blk-txt">${esc(b.text)}</div>
+        <div class="blk-acts">
+          <button data-trans-blk="${esc(b.id)}" title="翻译并 AI 批改本段">✍️</button>
+          <button data-speak-blk="${esc(b.id)}" title="朗读本段">🔊</button>
+          <button data-bk-blk="${esc(b.id)}" title="设为书签">🔖</button>
+        </div>
+        ${note && note.ref ? `<div class="blk-note"><b>译文笔记${typeof note.score === 'number' ? ` (${note.score}分)` : ''}：</b>${esc(note.ref)}</div>` : ''}
+      </div>`;
+    }).join('');
+
+    h += `<div class="chap-nav">
+      <button data-chap="${S.chapIdx - 1}" ${S.chapIdx <= 0 ? 'disabled' : ''}>← 上一章</button>
+      <span style="font-size:13px;color:var(--mute)">第 ${S.chapIdx + 1} / ${BOOK.chapters.length} 节</span>
+      <button class="pri" data-chap="${S.chapIdx + 1}" ${S.chapIdx >= BOOK.chapters.length - 1 ? 'disabled' : ''}>下一章 →</button>
+    </div></article></main></div>`;
+
+    app.innerHTML = h;
+    observeReadingProgress();
+
+    if (scrollToBlockId) {
+      const el = document.querySelector(`[data-bid="${CSS.escape(scrollToBlockId)}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.add('pulse');
+        setTimeout(() => el.classList.remove('pulse'), 1700);
+      }
+    }
+  }
+
+  /* ---------------- Auto-track Reading Position ---------------- */
+  let obs = null;
+  function observeReadingProgress() {
+    if (obs) obs.disconnect();
+    if (!('IntersectionObserver' in window)) return;
+    obs = new IntersectionObserver(entries => {
+      const vis = entries.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (vis.length) {
+        const bid = vis[0].target.dataset.bid;
+        if (bid) savePos(S.chapIdx, bid);
+      }
+    }, { rootMargin: '-15% 0px -65% 0px', threshold: 0.1 });
+    document.querySelectorAll('.blk[data-bid]').forEach(el => obs.observe(el));
+  }
+
+  /* ---------------- Text Selection Listener (Hover Floating Box) ---------------- */
+  document.addEventListener('mouseup', e => {
+    if (e.target.closest('#float-studio,.modal,header.top,.sidebar,.blk-acts')) return;
+    setTimeout(() => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) return;
+      const text = sel.toString().trim();
+      if (text.length < 3 || !/[A-Za-z]/.test(text)) return;
+      const anchorNode = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+      const blk = anchorNode ? anchorNode.closest('.blk[data-bid]') : null;
+      if (!blk) return;
+      const range = sel.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      openFloatForSelection(text, blk.dataset.bid, rect);
+    }, 30);
+  });
+
+  /* ---------------- Global Click & Keyboard Handlers ---------------- */
+  document.addEventListener('click', e => {
+    // Floating popover clicks
+    const fsBtn = e.target.closest('[data-fs]');
+    if (fsBtn) {
+      const act = fsBtn.dataset.fs;
+      if (act === 'close') closeFloat();
+      else if (act === 'speak') speak(S.sel.text);
+      else if (act === 'grade') runFloatAI(false);
+      else if (act === 'ref') runFloatAI(true);
+      else if (act === 'push-sheet') handlePushCheckedMistakes(false);
+      else if (act === 'copy-tsv') handlePushCheckedMistakes(true);
+      else if (act === 'bookmark' && S.sel.blockId) {
+        S.bookmark = { chapIdx: S.chapIdx, blockId: S.sel.blockId, snippet: S.sel.text.slice(0, 40) };
+        store.set('btfd_bookmark_v1', S.bookmark);
+        toast('🔖 已设为书签');
+        renderMain();
+      }
+      return;
+    }
+
+    const t = e.target.closest('[data-chap],[data-trans-blk],[data-speak-blk],[data-bk-blk],[data-act]');
+    if (!t) return;
+    if (t.dataset.chap !== undefined) {
+      const next = +t.dataset.chap;
+      if (next >= 0 && next < BOOK.chapters.length) {
+        closeFloat();
+        S.sidebarOpen = false;
+        savePos(next, '');
+        renderMain();
+        window.scrollTo(0, 0);
+      }
+      return;
+    }
+    if (t.dataset.transBlk) {
+      const el = document.querySelector(`[data-bid="${CSS.escape(t.dataset.transBlk)}"]`);
+      const txt = el ? ($('.blk-txt', el).textContent || '').trim() : '';
+      if (txt) openFloatForSelection(txt, t.dataset.transBlk, el.getBoundingClientRect());
+      return;
+    }
+    if (t.dataset.speakBlk) {
+      const el = document.querySelector(`[data-bid="${CSS.escape(t.dataset.speakBlk)}"]`);
+      if (el) speak($('.blk-txt', el).textContent || '');
+      return;
+    }
+    if (t.dataset.bkBlk) {
+      const el = document.querySelector(`[data-bid="${CSS.escape(t.dataset.bkBlk)}"]`);
+      const txt = el ? ($('.blk-txt', el).textContent || '').trim() : '';
+      S.bookmark = { chapIdx: S.chapIdx, blockId: t.dataset.bkBlk, snippet: txt.slice(0, 40) };
+      store.set('btfd_bookmark_v1', S.bookmark);
+      savePos(S.chapIdx, t.dataset.bkBlk);
+      toast('🔖 已标记当前段落为书签');
+      renderMain();
+      return;
+    }
+    switch (t.dataset.act) {
+      case 'toggle-toc': S.sidebarOpen = !S.sidebarOpen; renderMain(); break;
+      case 'jump-bk': {
+        const target = S.bookmark || { chapIdx: S.chapIdx, blockId: S.lastBlockId };
+        S.chapIdx = target.chapIdx || 0;
+        renderMain(target.blockId);
+        toast('📍 已跳转到上次阅读位置');
+        break;
+      }
+      case 'fs-up': S.fontSize = Math.min(24, S.fontSize + 1); store.set('btfd_fs_v1', S.fontSize); applyTheme(); break;
+      case 'fs-down': S.fontSize = Math.max(13, S.fontSize - 1); store.set('btfd_fs_v1', S.fontSize); applyTheme(); break;
+      case 'theme':
+        S.theme = S.theme === 'warm' ? 'light' : S.theme === 'light' ? 'dark' : 'warm';
+        store.set('btfd_theme_v1', S.theme); applyTheme(); renderTopOnly(); break;
+      case 'sheet-cfg': openSheetModal(false); break;
+    }
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && S.sel.open) closeFloat();
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && document.activeElement && document.activeElement.id === 'fs-ta') {
+      runFloatAI(false);
+    }
+  });
+
+  document.addEventListener('change', e => {
+    if (e.target.id === 'section-switcher') {
+      const v = e.target.value;
+      if (v === 'phonetics') { location.href = '../phonetics/index.html'; return; }
+      if (v === 'ielts') { location.href = '../ielts/index.html'; return; }
+      if (v === 'words' || v === 'course') {
+        fetch('../course/index.html', { method: 'HEAD' })
+          .then(r => {
+            if (r.ok) location.href = v === 'course' ? '../course/index.html' : '../index.html';
+            else location.href = v === 'course' ? '../index.html' : '../words/index.html';
+          })
+          .catch(() => { location.href = v === 'course' ? '../index.html' : '../words/index.html'; });
+      }
+    }
+  });
+
+  // Boot & auto-restore last reading position!
+  const initTarget = (S.bookmark && S.bookmark.blockId) ? S.bookmark.blockId : S.lastBlockId;
+  renderMain(initTarget);
+  if (initTarget) toast('📍 已恢复上次阅读位置');
+})();

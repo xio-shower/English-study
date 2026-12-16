@@ -254,6 +254,14 @@
     return isLessonPage ? '../ielts/index.html' : 'ielts/index.html';
   }
 
+  function getBookModuleUrl(isLessonPage) {
+    const path = (window.location.pathname || '').replace(/\\/g, '/');
+    if (/\/course\//i.test(path)) {
+      return isLessonPage ? '../../book/index.html' : '../book/index.html';
+    }
+    return isLessonPage ? '../book/index.html' : 'book/index.html';
+  }
+
   /* ---------------- Main Lesson Page Boot ---------------- */
   function initLessonPage() {
     const lessonId = global.CURRENT_LESSON_ID;
@@ -318,6 +326,7 @@
               <option value="course" selected>📖 课程板块</option>
               <option value="phonetics">🔤 音标板块</option>
               <option value="ielts">🎯 雅思8分词汇</option>
+              <option value="book">📘 原版电子书</option>
             </select>
             <a class="back-btn" href="../index.html">← 全部 96 课</a>
             <div class="lesson-crumb">
@@ -532,6 +541,8 @@
           window.location.href = getPhoneticsModuleUrl(true);
         } else if (lessonSwitcher.value === 'ielts') {
           window.location.href = getIeltsModuleUrl(true);
+        } else if (lessonSwitcher.value === 'book') {
+          window.location.href = getBookModuleUrl(true);
         }
       });
     }
@@ -1527,6 +1538,7 @@
               <option value="course" selected>📖 课程板块</option>
               <option value="phonetics">🔤 音标板块</option>
               <option value="ielts">🎯 雅思8分词汇</option>
+              <option value="book">📘 原版电子书</option>
             </select>
             <span class="unit-pill">NCE BOOK 2</span>
             <span class="crumb-title">新概念英语第二册 · 互动口语与仿写网页课件</span>
@@ -1606,6 +1618,8 @@
           window.location.href = getPhoneticsModuleUrl(false);
         } else if (catalogSwitcher.value === 'ielts') {
           window.location.href = getIeltsModuleUrl(false);
+        } else if (catalogSwitcher.value === 'book') {
+          window.location.href = getBookModuleUrl(false);
         }
       });
     }
