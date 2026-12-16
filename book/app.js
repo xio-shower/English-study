@@ -466,7 +466,7 @@
       <div class="chap-header">
         <div class="chap-kicker">${esc(chap.num)} · 约 ${wc.toLocaleString()} 词</div>
         <h1 class="chap-h1">${esc(chap.title)}</h1>
-        <div class="chap-tip">💡 <b>精读用法：</b>用鼠标划选任意句子或段落，旁边会自动悬浮翻译框 → 输入译文让 AI 批改并一键把错词写入你的 Google 表格；页面滚动自动记忆阅读进度。</div>
+        <div class="chap-tip">💡 <b>精读用法：</b>点击任意段落右侧的 ✍️ 按钮即可打开翻译框 → 输入译文让 AI 批改并一键把错词写入你的 Google 表格；页面滚动自动记忆阅读进度。</div>
       </div>`;
 
     h += chap.blocks.map(b => {
@@ -518,22 +518,7 @@
     document.querySelectorAll('.blk[data-bid]').forEach(el => obs.observe(el));
   }
 
-  /* ---------------- Text Selection Listener (Hover Floating Box) ---------------- */
-  document.addEventListener('mouseup', e => {
-    if (e.target.closest('#float-studio,.modal,header.top,.sidebar,.blk-acts')) return;
-    setTimeout(() => {
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed) return;
-      const text = sel.toString().trim();
-      if (text.length < 3 || !/[A-Za-z]/.test(text)) return;
-      const anchorNode = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
-      const blk = anchorNode ? anchorNode.closest('.blk[data-bid]') : null;
-      if (!blk) return;
-      const range = sel.getRangeAt(0);
-      const rect = range.getBoundingClientRect();
-      openFloatForSelection(text, blk.dataset.bid, rect);
-    }, 30);
-  });
+  /* ---------------- Text Selection Listener removed per user request ---------------- */
 
   /* ---------------- Global Click & Keyboard Handlers ---------------- */
   document.addEventListener('click', e => {
