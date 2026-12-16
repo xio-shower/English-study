@@ -122,9 +122,14 @@
       const auth = 'Bearer ' + cfg.apiKey.trim();
       let res = null;
 
-      if (shouldUseSameOriginProxy()) {
+      const proxyUrls = [];
+      if (shouldUseSameOriginProxy()) proxyUrls.push('/api/ai/chat/completions');
+      if (!/english-study-puce\.vercel\.app/i.test((global.location && global.location.hostname) || '')) {
+        proxyUrls.push('https://english-study-puce.vercel.app/api/ai/chat/completions');
+      }
+      for (const pUrl of proxyUrls) {
         try {
-          res = await fetch('/api/ai/chat/completions', {
+          const r = await fetch(pUrl, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -133,12 +138,11 @@
             },
             body
           });
-        } catch (e) {
-          res = null;
-        }
-        if (res && (res.status === 404 || res.status === 405)) {
-          res = null;
-        }
+          if (r && r.status !== 404 && r.status !== 405) {
+            res = r;
+            break;
+          }
+        } catch (e) {}
       }
 
       if (!res) {

@@ -208,9 +208,14 @@
     const auth = 'Bearer ' + c.apiKey.trim();
     const host = (location.hostname || '').toLowerCase();
     let res = null;
-    if ((location.protocol === 'http:' || location.protocol === 'https:') && !host.endsWith('.github.io')) {
-      try { res = await fetch('/api/ai/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth, 'X-Target-Base': base }, body }); } catch (e) { res = null; }
-      if (res && (res.status === 404 || res.status === 405)) res = null;
+    const pUrls = [];
+    if ((location.protocol === 'http:' || location.protocol === 'https:') && !host.endsWith('.github.io')) pUrls.push('/api/ai/chat/completions');
+    if (!/english-study-puce\.vercel\.app/i.test(host)) pUrls.push('https://english-study-puce.vercel.app/api/ai/chat/completions');
+    for (const pUrl of pUrls) {
+      try {
+        const r = await fetch(pUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth, 'X-Target-Base': base }, body });
+        if (r && r.status !== 404 && r.status !== 405) { res = r; break; }
+      } catch (e) {}
     }
     if (!res) res = await fetch(base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth }, body });
     if (!res.ok) throw new Error('API ' + res.status + ': ' + (await res.text()).slice(0, 150));

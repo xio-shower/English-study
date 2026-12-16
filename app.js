@@ -970,6 +970,7 @@
       messages,
     });
 
+    const VERCEL_AI_PROXY = "https://english-study-puce.vercel.app/api/ai/chat/completions";
     const useProxy = shouldUseSameOriginProxy();
     const buildHeaders = (withTarget) => ({
       "Content-Type": "application/json",
@@ -977,32 +978,30 @@
       ...(withTarget ? { "X-Target-Base": baseUrl } : {}),
     });
 
-    let resp;
-    if (useProxy) {
+    const proxyUrls = [];
+    if (useProxy) proxyUrls.push("/api/ai/chat/completions");
+    if (!/english-study-puce\.vercel\.app/i.test((window.location && window.location.hostname) || "")) {
+      proxyUrls.push(VERCEL_AI_PROXY);
+    }
+
+    let resp = null;
+    for (const pUrl of proxyUrls) {
       try {
-        resp = await fetch("/api/ai/chat/completions", {
+        const r = await fetch(pUrl, {
           method: "POST",
           headers: buildHeaders(true),
           body: payload,
         });
-      } catch {
-        resp = null;
-      }
-      // If hosted on a static-only origin without /api proxy, fall back to direct call
-      if (!resp || resp.status === 404 || resp.status === 405) {
-        try {
-          resp = await fetch(`${baseUrl}/chat/completions`, {
-            method: "POST",
-            headers: buildHeaders(false),
-            body: payload,
-          });
-        } catch {
-          throw new Error(
-            `浏览器跨域拦截（${baseUrl} 未返回 Access-Control-Allow-Origin）。请通过已部署的在线代理链接（Vercel / Cloudflare Pages）或本地服务打开`
-          );
+        if (r && r.status !== 404 && r.status !== 405) {
+          resp = r;
+          break;
         }
+      } catch {
+        // try next proxy
       }
-    } else {
+    }
+
+    if (!resp) {
       try {
         resp = await fetch(`${baseUrl}/chat/completions`, {
           method: "POST",
@@ -1011,7 +1010,7 @@
         });
       } catch {
         throw new Error(
-          `浏览器跨域拦截（${baseUrl} 未返回 Access-Control-Allow-Origin）。请通过 Vercel / Cloudflare Pages 在线链接打开`
+          `网络请求被拦截或连接失败（请检查网络，或直接访问 https://english-study-puce.vercel.app/）`
         );
       }
     }
