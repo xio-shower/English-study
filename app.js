@@ -1781,6 +1781,7 @@
       resObj.aiCritique = content || "未获取到批改内容";
     } catch (err) {
       console.error("AI critique failed:", err);
+      resObj.aiCritique = `⚠️ AI 批改失败：${err.message}（可点击右上角设置恢复默认 AI 配置，或稍后点「重新 AI 批改」）`;
       showToast(`AI 批改请求失败：${err.message}`);
     } finally {
       resObj.aiLoading = false;
@@ -2131,6 +2132,8 @@
       saveCustomSentences();
     } catch (err) {
       console.error("AI sentence critique failed:", err);
+      item.aiCritique = `⚠️ AI 润色失败：${err.message}（可稍后点「重新润色」）`;
+      saveCustomSentences();
       showToast(`AI 润色失败：${err.message}`);
     } finally {
       item.aiLoading = false;
@@ -3696,12 +3699,17 @@
     // Restore today's position & filled inputs (or auto-reset if a new day has started)
     loadOrResetDailySession(true);
 
-    // Clear any stale loading flags in persisted custom sentences
+    // Clear any stale loading flags in persisted custom sentences & imitation results
     for (const k of Object.keys(state.customSentences || {})) {
       if (Array.isArray(state.customSentences[k])) {
         state.customSentences[k].forEach((s) => {
           if (s) s.aiLoading = false;
         });
+      }
+    }
+    for (const k of Object.keys(state.sentenceImitateResults || {})) {
+      if (state.sentenceImitateResults[k]) {
+        state.sentenceImitateResults[k].aiLoading = false;
       }
     }
 
