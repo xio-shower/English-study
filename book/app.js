@@ -179,36 +179,92 @@
     store.set('btfd_pending_sheet_rows_v1', S.pendingRows);
   }
 
-  /* ---------------- Floating Popover Positioning & Rendering ---------------- */
+  /* ---------------- Floating Popover Positioning, Drag & Rendering ---------------- */
   const floatEl = $('#float-studio');
+  let floatDragged = false;
+  let dragState = null;
 
-  function positionFloat(rect) {
+  function clampFloatToViewport() {
+    if (!S.sel.open || floatEl.classList.contains('hidden')) return;
     const vw = window.innerWidth, vh = window.innerHeight;
-    const fw = Math.min(440, vw * 0.94);
-    let left, top;
-    if (vw >= 1120 && rect) {
-      // Place cleanly to the right of the selected paragraph if space allows
-      const rightSpace = vw - rect.right;
-      if (rightSpace >= fw + 20) {
-        left = rect.right + 14;
-        top = Math.max(66, Math.min(rect.top - 10, vh - 460));
-      } else {
-        left = vw - fw - 16;
-        top = Math.max(66, Math.min(rect.bottom + 10, vh - 460));
-      }
-    } else if (rect) {
-      left = Math.max(12, Math.min(rect.left, vw - fw - 12));
-      top = Math.min(rect.bottom + 12, vh - 380);
-      if (top < 66) top = 66;
-    } else {
-      left = Math.max(12, vw - fw - 20);
-      top = 74;
-    }
+    const r = floatEl.getBoundingClientRect();
+    const w = r.width || Math.min(460, vw * 0.94);
+    const h = Math.min(r.height || 360, vh - 24);
+    const curLeft = parseFloat(floatEl.style.left);
+    const curTop = parseFloat(floatEl.style.top);
+    const left = Math.max(8, Math.min(Number.isFinite(curLeft) ? curLeft : (vw - w - 16), vw - w - 8));
+    const top = Math.max(8, Math.min(Number.isFinite(curTop) ? curTop : 64, Math.max(8, vh - h - 8)));
     floatEl.style.left = Math.round(left) + 'px';
     floatEl.style.top = Math.round(top) + 'px';
   }
 
+  function positionFloat(rect) {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const fw = Math.min(460, vw * 0.94);
+    const estH = Math.min(580, vh - 40);
+    let left, top;
+    if (vw >= 1120 && rect) {
+      const rightSpace = vw - rect.right;
+      if (rightSpace >= fw + 20) {
+        left = rect.right + 14;
+        top = Math.max(64, Math.min(rect.top - 10, vh - estH - 16));
+      } else {
+        left = vw - fw - 16;
+        top = Math.max(64, Math.min(rect.top - 10, vh - estH - 16));
+      }
+    } else if (rect) {
+      left = Math.max(12, Math.min(rect.left, vw - fw - 12));
+      top = Math.max(64, Math.min(rect.top, vh - estH - 16));
+    } else {
+      left = Math.max(12, vw - fw - 20);
+      top = 68;
+    }
+    floatEl.style.left = Math.round(left) + 'px';
+    floatEl.style.top = Math.round(Math.max(12, top)) + 'px';
+    requestAnimationFrame(clampFloatToViewport);
+  }
+
+  // Drag floating popover by its blue header (.fs-head)
+  floatEl.addEventListener('pointerdown', e => {
+    const head = e.target.closest('.fs-head');
+    if (!head || e.target.closest('button')) return;
+    e.preventDefault();
+    const rect = floatEl.getBoundingClientRect();
+    dragState = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origLeft: rect.left,
+      origTop: rect.top
+    };
+    floatDragged = true;
+    head.classList.add('dragging');
+    try { head.setPointerCapture(e.pointerId); } catch {}
+  });
+  window.addEventListener('pointermove', e => {
+    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const r = floatEl.getBoundingClientRect();
+    const w = r.width || Math.min(460, vw * 0.94);
+    const h = Math.min(r.height || 300, vh - 24);
+    const nextLeft = Math.max(8, Math.min(dragState.origLeft + (e.clientX - dragState.startX), vw - w - 8));
+    const nextTop = Math.max(8, Math.min(dragState.origTop + (e.clientY - dragState.startY), Math.max(8, vh - h - 8)));
+    floatEl.style.left = Math.round(nextLeft) + 'px';
+    floatEl.style.top = Math.round(nextTop) + 'px';
+  });
+  function endDrag(e) {
+    if (!dragState) return;
+    if (e && e.pointerId !== undefined && e.pointerId !== dragState.pointerId) return;
+    const head = floatEl.querySelector('.fs-head');
+    if (head) head.classList.remove('dragging');
+    dragState = null;
+  }
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+  window.addEventListener('resize', clampFloatToViewport);
+
   function openFloatForSelection(text, blockId, rect) {
+    floatDragged = false;
     S.sel = {
       open: true,
       text: text.trim(),
@@ -228,6 +284,7 @@
 
   function closeFloat() {
     S.sel.open = false;
+    floatDragged = false;
     floatEl.classList.add('hidden');
   }
 
@@ -235,14 +292,18 @@
     if (!S.sel.open) { floatEl.classList.add('hidden'); return; }
     floatEl.classList.remove('hidden');
     const st = S.sel;
-    let h = `<div class="fs-head"><span>✍️ 划词翻译 · AI 批改 & 错词入表</span><button data-fs="close">✕ 关闭</button></div><div class="fs-body">`;
+    const mistakes = st.ai && Array.isArray(st.ai.mistakes) ? st.ai.mistakes : [];
+    let h = `<div class="fs-head" title="按住此处可拖动浮层">
+      <span class="fs-head-title">✍️ 划词翻译 · AI 批改 & 错词入表<span class="fs-head-hint">（按住可拖动）</span></span>
+      <button type="button" data-fs="close">✕ 关闭</button>
+    </div><div class="fs-body">`;
     h += `<div class="fs-src">${esc(st.text)}</div>`;
-    h += `<div class="fs-btns"><button data-fs="speak" style="font-size:12px">🔊 朗读选中内容</button>
-      ${st.blockId ? `<button data-fs="bookmark" style="font-size:12px">🔖 标记书签</button>` : ''}</div>`;
+    h += `<div class="fs-btns"><button type="button" data-fs="speak" style="font-size:12px">🔊 朗读选中内容</button>
+      ${st.blockId ? `<button type="button" data-fs="bookmark" style="font-size:12px">🔖 标记书签</button>` : ''}</div>`;
     h += `<textarea id="fs-ta" class="fs-ta" placeholder="输入你对上面这段英文的中文翻译（Ctrl+Enter 快速提交 AI 批改）...">${esc(st.draft)}</textarea>`;
     h += `<div class="fs-btns">
-      <button class="pri" data-fs="grade" ${st.loading ? 'disabled' : ''}>${st.loading ? '🤖 AI 批改与提取错词中…' : '🤖 AI 批改并提取错词'}</button>
-      <button data-fs="ref" ${st.loading ? 'disabled' : ''}>📖 直接解析参考译文</button>
+      <button type="button" class="pri" data-fs="grade" ${st.loading ? 'disabled' : ''}>${st.loading ? '🤖 AI 批改与提取错词中…' : '🤖 AI 批改并提取错词'}</button>
+      <button type="button" data-fs="ref" ${st.loading ? 'disabled' : ''}>📖 直接解析参考译文</button>
     </div>`;
 
     if (st.err) h += `<div class="ai-fix">${esc(st.err)}</div>`;
@@ -261,22 +322,28 @@
       if (Array.isArray(a.fixes) && a.fixes.length) {
         h += a.fixes.map(f => `<div class="ai-fix">✘ ${esc(f.yours || f.source || '')} → <b>✔ ${esc(f.better || '')}</b><br><span style="color:#475569">${esc(f.reason || '')}</span></div>`).join('');
       }
-      if (Array.isArray(a.mistakes) && a.mistakes.length) {
-        h += `<div style="margin-top:8px;font-weight:700;font-size:13px">📌 提取的错词 / 重点短语（勾选写入 Google 表格）：</div><div class="mistake-list">` +
-          a.mistakes.map((m, mi) => `<label class="m-row"><input type="checkbox" class="m-chk" data-mi="${mi}" checked><div>
+      if (mistakes.length) {
+        h += `<div style="margin-top:8px;font-weight:700;font-size:13px">📌 提取的错词 / 重点短语（勾选后点底部按钮写入表格）：</div><div class="mistake-list">` +
+          mistakes.map((m, mi) => `<label class="m-row"><input type="checkbox" class="m-chk" data-mi="${mi}" checked><div>
             <div class="m-word">${esc(m.word)}</div>
             <div><b>释义：</b>${esc(m.translation)}</div>
             <div style="color:#475569;margin-top:2px"><b>雅思复用：</b>${esc(m.tip || '')}</div>
-          </div></label>`).join('') +
-          `</div><div class="fs-btns" style="margin-top:8px">
-            <button class="pri" data-fs="push-sheet" ${st.syncing ? 'disabled' : ''}>${st.syncing ? '☁️ 写入中…' : (S.webhookUrl ? '📥 一键写入 Google 表格' : '📥 记录错词 & 配置表格自动写入')}</button>
-            <button data-fs="copy-tsv">📋 复制为表格行</button>
-          </div>`;
+          </div></label>`).join('') + `</div>`;
       }
       h += `</div>`;
     }
     h += `</div>`;
+    // Pinned footer so "Add to Google Sheet" is ALWAYS visible & clickable without overflowing screen
+    if (mistakes.length) {
+      h += `<div class="fs-foot">
+        <button type="button" class="pri" data-fs="push-sheet" ${st.syncing ? 'disabled' : ''}>${st.syncing ? '☁️ 写入中…' : (S.webhookUrl ? '📥 一键写入 Google 表格' : '📥 加入到 Google 表格')}</button>
+        <button type="button" data-fs="copy-tsv">📋 复制为表格行</button>
+      </div>`;
+    }
     floatEl.innerHTML = h;
+    const ta = $('#fs-ta');
+    if (ta) ta.addEventListener('input', () => { S.sel.draft = ta.value; });
+    requestAnimationFrame(clampFloatToViewport);
   }
 
   async function runFloatAI(refOnly) {
