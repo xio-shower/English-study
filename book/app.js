@@ -619,7 +619,7 @@
       <div class="chap-header">
         <div class="chap-kicker">${esc(chap.num)} · 约 ${wc.toLocaleString()} 词</div>
         <h1 class="chap-h1">${esc(chap.title)}</h1>
-        <div class="chap-tip">💡 <b>精读用法：</b>点击任意段落右侧的 ✍️ 按钮即可打开翻译框 → 输入译文让 AI 批改并一键把错词写入你的 Google 表格；页面滚动自动记忆阅读进度。</div>
+        <div class="chap-tip">💡 <b>精读用法：</b>用鼠标拖选<b>一大段文字（5 词以上，支持跨段）</b>会弹出小按钮「✍️ 翻译选中段落」打开浮层；也可直接点击任意段落右侧的 ✍️ 按钮。</div>
       </div>`;
 
     h += chap.blocks.map(b => {
@@ -671,7 +671,78 @@
     document.querySelectorAll('.blk[data-bid]').forEach(el => obs.observe(el));
   }
 
-  /* ---------------- Text Selection Listener removed per user request ---------------- */
+  /* ---------------- Multi-Paragraph Selection Trigger Pill ---------------- */
+  const selFab = $('#sel-fab');
+  let pendingSel = null; // { text, blockId, rect, words }
+
+  function hideSelFab() {
+    pendingSel = null;
+    if (selFab) selFab.classList.add('hidden');
+  }
+
+  function extractSelectedParagraphText(range) {
+    // Preserve clean paragraph breaks when dragging across multiple .blk elements
+    const frag = range.cloneContents();
+    const blkTxts = frag.querySelectorAll ? frag.querySelectorAll('.blk-txt') : [];
+    if (blkTxts.length >= 2) {
+      return Array.from(blkTxts).map(el => (el.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n\n');
+    }
+    return range.toString().replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function showSelFabForSelection() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) { hideSelFab(); return; }
+    const range = sel.getRangeAt(0);
+    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const endEl = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
+    if (!startEl || !startEl.closest('.page-sheet')) { hideSelFab(); return; }
+
+    const text = extractSelectedParagraphText(range);
+    const words = (text.match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g) || []).length;
+    // Only appear for substantial selections (>= 5 English words or >= 35 chars)
+    if (words < 5 && text.length < 35) { hideSelFab(); return; }
+
+    const startBlk = startEl.closest('.blk[data-bid]');
+    const endBlk = endEl ? endEl.closest('.blk[data-bid]') : null;
+    const singleBlockId = (startBlk && endBlk && startBlk === endBlk) ? startBlk.dataset.bid : '';
+
+    const rects = range.getClientRects();
+    const rect = (rects && rects.length) ? rects[rects.length - 1] : range.getBoundingClientRect();
+    pendingSel = { text, blockId: singleBlockId, rect, words };
+
+    selFab.innerHTML = `<button type="button" data-sf="translate">✍️ 翻译选中段落 (${words} 词)</button><button type="button" class="sec" data-sf="speak">🔊</button>`;
+    selFab.classList.remove('hidden');
+
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const fw = selFab.offsetWidth || 220, fh = selFab.offsetHeight || 38;
+    const left = Math.max(10, Math.min(rect.right - fw / 2, vw - fw - 10));
+    let top = rect.bottom + 10;
+    if (top + fh > vh - 12) top = Math.max(60, rect.top - fh - 10);
+    selFab.style.left = Math.round(left) + 'px';
+    selFab.style.top = Math.round(top) + 'px';
+  }
+
+  document.addEventListener('mouseup', e => {
+    if (e.target.closest('#float-studio,#sel-fab,.modal,header.top,.sidebar,.blk-acts')) return;
+    setTimeout(showSelFabForSelection, 25);
+  });
+  document.addEventListener('mousedown', e => {
+    if (!e.target.closest('#sel-fab')) hideSelFab();
+  });
+  document.addEventListener('scroll', () => { if (pendingSel) hideSelFab(); }, { passive: true });
+  selFab.addEventListener('click', e => {
+    const btn = e.target.closest('[data-sf]');
+    if (!btn || !pendingSel) return;
+    const p = pendingSel;
+    hideSelFab();
+    if (btn.dataset.sf === 'speak') {
+      speak(p.text);
+    } else if (btn.dataset.sf === 'translate') {
+      openFloatForSelection(p.text, p.blockId, p.rect);
+      try { window.getSelection().removeAllRanges(); } catch {}
+    }
+  });
 
   /* ---------------- Global Click & Keyboard Handlers ---------------- */
   document.addEventListener('click', e => {
