@@ -17,6 +17,7 @@
     ETYMOLOGY_CACHE: "danci_etymology_cache_v1",
     CUSTOM_SENTENCES: "danci_custom_sentences_v1",
     PHONETICS_CACHE: "danci_phonetics_cache_v1",
+    VARIANTS_CACHE: "danci_variants_cache_v1",
     PIN_UNLOCKED: "danci_pin_unlocked_v1",
   };
 
@@ -116,6 +117,9 @@
       ...(window.WORD_PHONETICS_DICT || {}),
       ...loadJSON(STORAGE_KEYS.PHONETICS_CACHE, {}),
     },
+    variantsCache: loadJSON(STORAGE_KEYS.VARIANTS_CACHE, {}),
+    variantsLoading: {},
+    variantsError: {},
     customSentences: loadJSON(STORAGE_KEYS.CUSTOM_SENTENCES, {}), // { [key]: Array<{ id, text, createdAt, analysis, aiCritique, aiLoading }> }
     customSentenceDrafts: {}, // { [key]: string }
     customSentenceHints: {}, // { [key]: string }
@@ -180,6 +184,7 @@
     cardCounter: document.getElementById("card-counter"),
     cardProgressFill: document.getElementById("card-progress-fill"),
     cardModeSlot: document.getElementById("card-mode-slot"),
+    wordVariantsPanel: document.getElementById("word-variants-panel"),
     wordLocator: document.getElementById("word-locator"),
     cardBottomNav: document.getElementById("card-bottom-nav"),
     btnPrevCard: document.getElementById("btn-prev-card"),
@@ -2491,6 +2496,21 @@
           </div>
         `;
 
+      const variantsLoading = !!state.variantsLoading[w.key];
+      const variantsSectionHTML = etymologyCollapsed
+        ? ""
+        : `
+          <div class="ety-variants-box">
+            <div class="ety-variants-head">
+              <span class="wv-title">🧬 词性/时态变体 & 近义词辨析（意思与用法区别）</span>
+              <button type="button" class="wv-refresh-btn" data-action="refresh-variants" ${variantsLoading ? "disabled" : ""}>
+                ${variantsLoading ? "AI 获取中…" : state.variantsCache[w.key] ? "🔄 AI 刷新变体" : "✨ AI 获取变体与近义词"}
+              </button>
+            </div>
+            ${buildVariantsSectionsHTML(w, true)}
+          </div>
+        `;
+
       return `
         <div class="context-box context-box-etymology">
           <div class="context-box-head">
@@ -2506,6 +2526,7 @@
             </div>
           </div>
           ${bodyHTML}
+          ${variantsSectionHTML}
         </div>
       `;
     };
@@ -2863,6 +2884,190 @@
     `;
   }
 
+  // --- Left-Side Word Variants Panel (POS & Tense Inflections, Manual Refresh) ---
+  function parseVariantsJson(raw) {
+    if (!raw) return null;
+    const cleaned = String(raw)
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch {
+      const m = cleaned.match(/\{[\s\S]*\}/);
+      if (m) {
+        try {
+          return JSON.parse(m[0]);
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+  }
+
+  async function requestWordVariants(wordObj) {
+    if (!wordObj || !wordObj.key) return;
+    const k = wordObj.key;
+    if (state.variantsLoading[k]) return;
+    state.variantsLoading[k] = true;
+    state.variantsError[k] = "";
+    renderCurrentView();
+
+    try {
+      const sys =
+        '你是专业英语词汇形态学与母语者辨析老师。请针对给定英语单词或短语的核心实词，给出：1) 不同词性下的变体（同族词）；2) 时态与词形变化；3) 核心近义词及与当前词的“意思区别”和“用法区别”。严格返回合法 JSON（不要输出多余文字）：' +
+        '{"coreWord":"核心词",' +
+        '"posVariants":[{"pos":"n.","word":"intensity","ipa":"ɪnˈtensəti","zh":"强度；强烈"},{"pos":"adj.","word":"intense","ipa":"ɪnˈtens","zh":"强烈的"},{"pos":"v.","word":"intensify","ipa":"ɪnˈtensɪfaɪ","zh":"加强，加剧"},{"pos":"adv.","word":"intensely","ipa":"ɪnˈtensli","zh":"强烈地"}],' +
+        '"tenseForms":[{"label":"原形","word":"intensify","note":"动词原形"},{"label":"三单","word":"intensifies","note":""},{"label":"过去式","word":"intensified","note":""},{"label":"过去分词","word":"intensified","note":""},{"label":"现在分词","word":"intensifying","note":""}],' +
+        '"synonyms":[{"word":"strength","ipa":"streŋθ","meaningDiff":"侧重内在力量、韧性或承受力，不强调紧迫或激烈感","usageDiff":"多用于 physical/mental strength 或核心优势，不常形容风暴或情绪的剧烈程度"},{"word":"severity","ipa":"sɪˈverəti","meaningDiff":"专指负面事物的严重、严峻程度（疾病/灾害/惩罚）","usageDiff":"几乎只带负面语义（severity of the crisis），而 intensity 可中性或积极"}]}。' +
+        'posVariants 3-5 条，tenseForms 4-6 条（名词/形容词可同时给复数/比较级和对应动词时态），synonyms 2-4 条，意思区别与用法区别要具体实用。';
+      const user = `目标词条：${wordObj.word}\n书中释义：${wordObj.translation || ""}`;
+      const raw = await callAiChat(
+        [
+          { role: "system", content: sys },
+          { role: "user", content: user },
+        ],
+        0.25
+      );
+      const parsed = parseVariantsJson(raw);
+      if (!parsed || (!Array.isArray(parsed.posVariants) && !Array.isArray(parsed.tenseForms) && !Array.isArray(parsed.synonyms))) {
+        throw new Error("返回格式异常，请点刷新重试");
+      }
+      state.variantsCache[k] = {
+        coreWord: parsed.coreWord || wordObj.word,
+        posVariants: Array.isArray(parsed.posVariants) ? parsed.posVariants : [],
+        tenseForms: Array.isArray(parsed.tenseForms) ? parsed.tenseForms : [],
+        synonyms: Array.isArray(parsed.synonyms) ? parsed.synonyms : [],
+        ts: Date.now(),
+      };
+      saveJSON(STORAGE_KEYS.VARIANTS_CACHE, state.variantsCache);
+      showToast(`已生成「${wordObj.word}」的变体与近义词辨析`);
+    } catch (err) {
+      state.variantsError[k] = err && err.message ? err.message : "生成失败";
+      showToast(`生成变体失败：${state.variantsError[k]}`);
+    } finally {
+      state.variantsLoading[k] = false;
+      renderCurrentView();
+    }
+  }
+
+  function buildVariantsSectionsHTML(wordObj, compactLayout) {
+    const k = wordObj.key;
+    const loading = !!state.variantsLoading[k];
+    const err = state.variantsError[k] || "";
+    const data = state.variantsCache[k];
+
+    if (loading) {
+      return `<div class="wv-empty">✨ 正在用 AI 生成 <b>${escapeHTML(wordObj.word)}</b> 的词性变体、时态变化与近义词辨析…</div>`;
+    }
+    if (err) {
+      return `<div class="wv-err">⚠️ ${escapeHTML(err)}</div>`;
+    }
+    if (!data) {
+      return `
+        <div class="wv-empty">
+          <div class="wv-empty-word">${escapeHTML(wordObj.word)}</div>
+          <p style="margin:0 0 10px;">手动点击按钮，由 AI 获取该词的<b>词性变体</b>、<b>时态变化</b>及<b>近义词意思/用法区别</b>（自动缓存）。</p>
+          <button type="button" class="wv-refresh-btn" data-action="refresh-variants" data-wv-refresh style="padding:6px 14px;font-size:12.5px;">🔄 AI 获取变体与近义词</button>
+        </div>
+      `;
+    }
+
+    const posList = Array.isArray(data.posVariants) ? data.posVariants : [];
+    const tenseList = Array.isArray(data.tenseForms) ? data.tenseForms : [];
+    const synList = Array.isArray(data.synonyms) ? data.synonyms : [];
+
+    const posHTML = posList.length
+      ? `<div class="wv-sec">
+          <div class="wv-sec-label">🏷️ 词性变体（点击发音）</div>
+          <div class="wv-list">
+            ${posList
+              .map(
+                (it) => `
+              <div class="wv-row">
+                <div class="wv-row-top">
+                  <span class="wv-pos">${escapeHTML(it.pos || "")}</span>
+                  <button type="button" class="wv-word-btn" data-action="speak-variant" data-wv-speak="${escapeHTML(it.word || "")}" title="点击朗读">${escapeHTML(it.word || "")}</button>
+                  ${it.ipa ? `<span class="wv-ipa">/${escapeHTML(String(it.ipa).replace(/^\/|\/$/g, ""))}/</span>` : ""}
+                </div>
+                ${it.zh ? `<div class="wv-zh">${escapeHTML(it.zh)}</div>` : ""}
+              </div>`
+              )
+              .join("")}
+          </div>
+        </div>`
+      : "";
+
+    const tenseHTML = tenseList.length
+      ? `<div class="wv-sec">
+          <div class="wv-sec-label">⏱️ 时态与词形变化</div>
+          <div class="wv-list">
+            ${tenseList
+              .map(
+                (it) => `
+              <div class="wv-row">
+                <div class="wv-row-top">
+                  <span class="wv-pos tense">${escapeHTML(it.label || "")}</span>
+                  <button type="button" class="wv-word-btn" data-action="speak-variant" data-wv-speak="${escapeHTML(it.word || "")}" title="点击朗读">${escapeHTML(it.word || "")}</button>
+                </div>
+                ${it.note ? `<div class="wv-zh">${escapeHTML(it.note)}</div>` : ""}
+              </div>`
+              )
+              .join("")}
+          </div>
+        </div>`
+      : "";
+
+    const synHTML = synList.length
+      ? `<div class="wv-sec ${compactLayout ? "ety-variants-syn-full" : ""}">
+          <div class="wv-sec-label">⚖️ 近义词辨析（意思区别 & 用法区别）</div>
+          <div class="wv-list">
+            ${synList
+              .map(
+                (it) => `
+              <div class="wv-syn-row">
+                <div class="wv-row-top">
+                  <button type="button" class="wv-word-btn" data-action="speak-variant" data-wv-speak="${escapeHTML(it.word || "")}" title="点击朗读">🔊 ${escapeHTML(it.word || "")}</button>
+                  ${it.ipa ? `<span class="wv-ipa">/${escapeHTML(String(it.ipa).replace(/^\/|\/$/g, ""))}/</span>` : ""}
+                </div>
+                ${it.meaningDiff ? `<div class="wv-diff-line"><span class="wv-diff-tag meaning">意思区别</span>${escapeHTML(it.meaningDiff)}</div>` : ""}
+                ${it.usageDiff ? `<div class="wv-diff-line"><span class="wv-diff-tag usage">用法区别</span>${escapeHTML(it.usageDiff)}</div>` : ""}
+              </div>`
+              )
+              .join("")}
+          </div>
+        </div>`
+      : "";
+
+    if (compactLayout) {
+      return `<div class="ety-variants-grid">${posHTML}${tenseHTML}${synHTML}</div>`;
+    }
+    return posHTML + tenseHTML + synHTML;
+  }
+
+  function renderWordVariantsPanel(wordObj) {
+    const el = els.wordVariantsPanel;
+    if (!el) return;
+    if (!wordObj) {
+      el.innerHTML = "";
+      el.style.display = "none";
+      return;
+    }
+    el.style.display = "";
+    const loading = !!state.variantsLoading[wordObj.key];
+    el.innerHTML = `
+      <div class="wv-head">
+        <span class="wv-title">🧬 变体与近义词</span>
+        <button type="button" class="wv-refresh-btn" data-wv-refresh ${loading ? "disabled" : ""} title="手动刷新当前单词的词性变体、时态变化与近义词辨析">
+          ${loading ? "刷新中…" : "🔄 刷新"}
+        </button>
+      </div>
+      ${buildVariantsSectionsHTML(wordObj, false)}
+    `;
+  }
+
   // --- Right-Side 15-Word Quick Locator ---
   const LOCATOR_SIZE = 15;
 
@@ -2943,6 +3148,7 @@
         </div>
       `;
       els.cardBottomNav.style.display = "none";
+      renderWordVariantsPanel(null);
       renderWordLocator([]);
       const btn = document.getElementById("btn-clear-card-empty");
       if (btn) btn.addEventListener("click", clearFilters);
@@ -2959,6 +3165,7 @@
     els.cardCounter.textContent = `第 ${state.currentIndex + 1} / ${words.length} 题`;
     els.cardProgressFill.style.width = `${Math.round(((state.currentIndex + 1) / words.length) * 100)}%`;
     els.cardModeSlot.innerHTML = buildVocabCardHTML(current, true);
+    renderWordVariantsPanel(current);
     syncLocatorWindow(state.currentIndex, words.length);
     renderWordLocator(words);
 
@@ -3062,6 +3269,11 @@
     const action = actionEl.dataset.action;
     if (action === "speak-word") {
       speakText(w.word, actionEl, "朗读词汇");
+    } else if (action === "refresh-variants") {
+      requestWordVariants(w);
+    } else if (action === "speak-variant") {
+      const vWord = actionEl.dataset.wvSpeak || "";
+      if (vWord) speakText(vWord, actionEl, "朗读变体");
     } else if (action === "speak-sentence") {
       speakText(w.sentence, actionEl, "朗读原句");
     } else if (action === "speak-ielts") {
@@ -3397,6 +3609,23 @@
       saveDailySession();
       renderCurrentView();
     });
+
+    // Left-side word variants panel: manual refresh + click-to-speak
+    if (els.wordVariantsPanel) {
+      els.wordVariantsPanel.addEventListener("click", (e) => {
+        const refBtn = e.target.closest("[data-wv-refresh]");
+        if (refBtn) {
+          const words = getFilteredWords();
+          const active = words[state.currentIndex];
+          if (active) requestWordVariants(active);
+          return;
+        }
+        const spBtn = e.target.closest("[data-wv-speak]");
+        if (spBtn && spBtn.dataset.wvSpeak) {
+          speakText(spBtn.dataset.wvSpeak, spBtn, "朗读变体");
+        }
+      });
+    }
 
     // Right-side 15-word locator: wheel scroll + click-to-jump
     if (els.wordLocator) {
