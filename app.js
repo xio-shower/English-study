@@ -91,6 +91,7 @@
     shuffledOrder: null, // array of keys when orderMode is 'shuffle' or 'weighted'
     currentIndex: 0,
     currentKey: null,
+    locatorStart: 0,
     sessionDate: "",
     newWordKeys: new Set(),
     lastSyncAt: null,
@@ -179,6 +180,7 @@
     cardCounter: document.getElementById("card-counter"),
     cardProgressFill: document.getElementById("card-progress-fill"),
     cardModeSlot: document.getElementById("card-mode-slot"),
+    wordLocator: document.getElementById("word-locator"),
     cardBottomNav: document.getElementById("card-bottom-nav"),
     btnPrevCard: document.getElementById("btn-prev-card"),
     btnSpeakCurrent: document.getElementById("btn-speak-current"),
@@ -2861,6 +2863,73 @@
     `;
   }
 
+  // --- Right-Side 15-Word Quick Locator ---
+  const LOCATOR_SIZE = 15;
+
+  function syncLocatorWindow(activeIdx, total) {
+    if (total <= LOCATOR_SIZE) {
+      state.locatorStart = 0;
+      return;
+    }
+    const maxStart = total - LOCATOR_SIZE;
+    // Keep active word comfortably centered in the 15-word window
+    const ideal = activeIdx - Math.floor(LOCATOR_SIZE / 2);
+    state.locatorStart = Math.max(0, Math.min(maxStart, ideal));
+  }
+
+  function renderWordLocator(words) {
+    const el = els.wordLocator;
+    if (!el) return;
+    if (!words || words.length === 0) {
+      el.innerHTML = "";
+      el.style.display = "none";
+      return;
+    }
+    el.style.display = "";
+    const total = words.length;
+    const maxStart = Math.max(0, total - LOCATOR_SIZE);
+    if (state.locatorStart > maxStart) state.locatorStart = maxStart;
+    if (state.locatorStart < 0) state.locatorStart = 0;
+
+    const start = state.locatorStart;
+    const end = Math.min(total, start + LOCATOR_SIZE);
+    const slice = words.slice(start, end);
+
+    const itemsHTML = slice
+      .map((w, offset) => {
+        const idx = start + offset;
+        const isCurrent = idx === state.currentIndex;
+        const prog = getItemProgress(w.key);
+        const cls = [
+          "wl-item",
+          isCurrent ? "is-current" : "",
+          prog.mastered ? "is-mastered" : prog.review ? "is-review" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return `
+          <button type="button" class="${cls}" data-locator-idx="${idx}" title="#${idx + 1} ${escapeHTML(w.word)}">
+            <span class="wl-dot" aria-hidden="true"></span>
+            <span class="wl-num">${idx + 1}</span>
+            <span class="wl-word">${escapeHTML(w.word)}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    el.innerHTML = `
+      <div class="wl-head">
+        <span>定位 ${start + 1}-${end} / ${total}</span>
+        <span class="wl-head-btns">
+          <button type="button" class="wl-nav-btn" data-locator-step="-5" ${start <= 0 ? "disabled" : ""} title="向上翻 5 词">▲</button>
+          <button type="button" class="wl-nav-btn" data-locator-step="5" ${end >= total ? "disabled" : ""} title="向下翻 5 词">▼</button>
+        </span>
+      </div>
+      <div class="wl-list">${itemsHTML}</div>
+      <div class="wl-foot">滚轮快速翻动 · 点击直达</div>
+    `;
+  }
+
   // --- Render Views ---
   function renderCardMode() {
     const words = getFilteredWords();
@@ -2874,6 +2943,7 @@
         </div>
       `;
       els.cardBottomNav.style.display = "none";
+      renderWordLocator([]);
       const btn = document.getElementById("btn-clear-card-empty");
       if (btn) btn.addEventListener("click", clearFilters);
       return;
@@ -2889,6 +2959,8 @@
     els.cardCounter.textContent = `第 ${state.currentIndex + 1} / ${words.length} 题`;
     els.cardProgressFill.style.width = `${Math.round(((state.currentIndex + 1) / words.length) * 100)}%`;
     els.cardModeSlot.innerHTML = buildVocabCardHTML(current, true);
+    syncLocatorWindow(state.currentIndex, words.length);
+    renderWordLocator(words);
 
     els.cardBottomNav.style.display = "flex";
     els.btnPrevCard.disabled = state.currentIndex === 0;
@@ -3325,6 +3397,51 @@
       saveDailySession();
       renderCurrentView();
     });
+
+    // Right-side 15-word locator: wheel scroll + click-to-jump
+    if (els.wordLocator) {
+      els.wordLocator.addEventListener(
+        "wheel",
+        (e) => {
+          const words = getFilteredWords();
+          if (words.length <= LOCATOR_SIZE) return;
+          e.preventDefault();
+          const step = e.deltaY > 0 ? 3 : -3;
+          const maxStart = Math.max(0, words.length - LOCATOR_SIZE);
+          const nextStart = Math.max(0, Math.min(maxStart, state.locatorStart + step));
+          if (nextStart !== state.locatorStart) {
+            state.locatorStart = nextStart;
+            renderWordLocator(words);
+          }
+        },
+        { passive: false }
+      );
+
+      els.wordLocator.addEventListener("click", (e) => {
+        const stepBtn = e.target.closest("[data-locator-step]");
+        if (stepBtn) {
+          const words = getFilteredWords();
+          const delta = parseInt(stepBtn.dataset.locatorStep, 10) || 0;
+          const maxStart = Math.max(0, words.length - LOCATOR_SIZE);
+          state.locatorStart = Math.max(0, Math.min(maxStart, state.locatorStart + delta));
+          renderWordLocator(words);
+          return;
+        }
+        const itemBtn = e.target.closest("[data-locator-idx]");
+        if (itemBtn) {
+          const idx = parseInt(itemBtn.dataset.locatorIdx, 10);
+          const words = getFilteredWords();
+          if (!Number.isNaN(idx) && idx >= 0 && idx < words.length) {
+            stopSpeaking();
+            state.currentIndex = idx;
+            state.currentKey = words[idx].key;
+            saveDailySession();
+            renderCardMode();
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }
+        }
+      });
+    }
 
     // Order buttons
     els.btnOrderWeighted.addEventListener("click", () => {
