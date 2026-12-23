@@ -8,6 +8,8 @@
 
   const BOOK = window.BOOK_DATA || { title: 'Business Thinking for Designers', author: 'Ryan Rumsey', chapters: [] };
   const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1Ho3WWDmm6kod9JoKVz87UOcsje7fBaWclRo2QbGO9-c/edit?gid=0#gid=0';
+  const DEFAULT_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbzgUxFP-AucU2KCqXqLTX_0CQSgQY_TgW85qmr7Dht8z_U-tn6FYDbYNTTKjjjBwmUTlQ/exec';
+  function isValidWebhookUrl(u) { return /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec(?:\?.*)?$/i.test(String(u || '').trim()); }
 
   const $ = (s, el) => (el || document).querySelector(s);
   const esc = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -34,7 +36,7 @@
     bookmark: store.get('btfd_bookmark_v1', null), // { chapIdx, blockId, snippet }
     notes: store.get('btfd_block_notes_v1', {}),   // { blockId: { score, ref, draft } }
     pendingRows: store.get('btfd_pending_sheet_rows_v1', []), // [{ word, translation, sentence, tip, synced }]
-    webhookUrl: store.get('btfd_sheet_webhook_v1', ''),
+    webhookUrl: isValidWebhookUrl(store.get('btfd_sheet_webhook_v1', '')) ? store.get('btfd_sheet_webhook_v1', '').trim() : DEFAULT_WEBHOOK_URL,
     theme: store.get('btfd_theme_v1', 'warm'), // 'warm' | 'light' | 'dark'
     fontSize: store.get('btfd_fs_v1', 17),
     accent: store.get('btfd_accent_v1', 'uk'),

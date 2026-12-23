@@ -11,7 +11,8 @@ module.exports = async (req, res) => {
 
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
-    const webhookUrl = String(body.webhookUrl || process.env.GOOGLE_SHEET_WEBHOOK_URL || "").trim();
+    const DEFAULT_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbzgUxFP-AucU2KCqXqLTX_0CQSgQY_TgW85qmr7Dht8z_U-tn6FYDbYNTTKjjjBwmUTlQ/exec";
+    const webhookUrl = String(body.webhookUrl || process.env.GOOGLE_SHEET_WEBHOOK_URL || DEFAULT_WEBHOOK_URL).trim();
     const action = String(body.action || "append").trim();
     const rows = Array.isArray(body.rows) ? body.rows : [];
 
