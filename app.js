@@ -184,7 +184,6 @@
     cardCounter: document.getElementById("card-counter"),
     cardProgressFill: document.getElementById("card-progress-fill"),
     cardModeSlot: document.getElementById("card-mode-slot"),
-    wordVariantsPanel: document.getElementById("word-variants-panel"),
     wordLocator: document.getElementById("word-locator"),
     cardBottomNav: document.getElementById("card-bottom-nav"),
     btnPrevCard: document.getElementById("btn-prev-card"),
@@ -3148,7 +3147,6 @@
         </div>
       `;
       els.cardBottomNav.style.display = "none";
-      renderWordVariantsPanel(null);
       renderWordLocator([]);
       const btn = document.getElementById("btn-clear-card-empty");
       if (btn) btn.addEventListener("click", clearFilters);
@@ -3165,7 +3163,6 @@
     els.cardCounter.textContent = `第 ${state.currentIndex + 1} / ${words.length} 题`;
     els.cardProgressFill.style.width = `${Math.round(((state.currentIndex + 1) / words.length) * 100)}%`;
     els.cardModeSlot.innerHTML = buildVocabCardHTML(current, true);
-    renderWordVariantsPanel(current);
     syncLocatorWindow(state.currentIndex, words.length);
     renderWordLocator(words);
 

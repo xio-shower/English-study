@@ -656,7 +656,7 @@ button {
 
 /* Card Focus Mode */
 .card-mode-wrap {
-  max-width: 1220px;
+  max-width: 1000px;
   margin: 0 auto;
 }
 
@@ -664,13 +664,13 @@ button {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  gap: 16px;
+  gap: 18px;
 }
 
 .card-main-col {
   flex: 1;
   min-width: 0;
-  max-width: 720px;
+  max-width: 760px;
 }
 
 /* Left-side Word Variants Panel (POS & Tense Inflections) */
@@ -1049,28 +1049,9 @@ button {
   color: var(--ink-muted);
 }
 
-@media (max-width: 1180px) {
-  .word-variants-panel {
-    width: 210px;
-  }
-}
-
-@media (max-width: 1020px) {
+@media (max-width: 980px) {
   .card-mode-wrap {
     max-width: 760px;
-  }
-  .card-mode-layout {
-    flex-direction: column;
-  }
-  .card-main-col {
-    max-width: 100%;
-    width: 100%;
-  }
-  .word-variants-panel {
-    position: static;
-    width: 100%;
-    max-height: none;
-    order: 2;
   }
   .word-locator {
     display: none;
