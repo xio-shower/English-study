@@ -38,6 +38,7 @@
     theme: store.get('btfd_theme_v1', 'warm'), // 'warm' | 'light' | 'dark'
     fontSize: store.get('btfd_fs_v1', 17),
     accent: store.get('btfd_accent_v1', 'uk'),
+    floatSize: store.get('btfd_float_size_v1', null), // { w, h }
     sidebarOpen: false,
     // Active floating popover state
     sel: { open: false, text: '', blockId: '', rect: null, draft: '', loading: false, ai: null, err: '', syncing: false }
@@ -124,7 +125,13 @@
   /* ---------------- Google Sheets Sync ---------------- */
   const APPS_SCRIPT_CODE = `function doPost(e) {
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
-  var data = JSON.parse(e.postData.contents);
+  var raw = (e && e.postData && e.postData.contents) ? e.postData.contents : "{}";
+  var data = JSON.parse(raw);
+  if (data.action === "ping") {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: true, ping: true, sheet: sheet.getName(), lastRow: sheet.getLastRow() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
   var rows = data.rows || [];
   var added = 0;
   for (var i = 0; i < rows.length; i++) {
@@ -134,28 +141,36 @@
     added++;
   }
   return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, added: added }))
+    .createTextOutput(JSON.stringify({ ok: true, added: added, lastRow: sheet.getLastRow() }))
     .setMimeType(ContentService.MimeType.JSON);
 }`;
 
-  async function pushRowsToGoogleSheet(rows) {
+  async function pushRowsToGoogleSheet(rows, action) {
     if (!S.webhookUrl) throw new Error('NO_WEBHOOK');
     const endpoints = [];
     if (!/\.github\.io$/i.test(location.hostname)) endpoints.push('/api/sheets/append');
     if (!/english-study-puce\.vercel\.app/i.test(location.hostname)) endpoints.push('https://english-study-puce.vercel.app/api/sheets/append');
+    const payload = JSON.stringify({ webhookUrl: S.webhookUrl, action: action || 'append', rows: rows || [] });
     for (const ep of endpoints) {
-      const r = await fetch(ep, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ webhookUrl: S.webhookUrl, rows })
-      });
-      if (r.ok) return await r.json();
-      if (r.status !== 404 && r.status !== 405) {
-        const txt = await r.text();
-        throw new Error(txt.slice(0, 200));
+      let r;
+      try {
+        r = await fetch(ep, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload
+        });
+      } catch (e) {
+        continue;
       }
+      if (r.status === 404 || r.status === 405) continue;
+      let data = null;
+      try { data = await r.json(); } catch {}
+      if (!r.ok || (data && data.ok === false)) {
+        throw new Error((data && data.error) ? data.error : ('HTTP ' + r.status));
+      }
+      return data || { ok: true, added: (rows || []).length };
     }
-    throw new Error('无法连接表格写入代理接口');
+    throw new Error('无法连接表格写入代理接口，请检查网络后重试');
   }
 
   function copyRowsAsTSV(rows) {
@@ -179,14 +194,36 @@
     store.set('btfd_pending_sheet_rows_v1', S.pendingRows);
   }
 
-  /* ---------------- Floating Popover Positioning, Drag & Rendering ---------------- */
+  /* ---------------- Floating Popover Positioning, Drag, Resize & Rendering ---------------- */
   const floatEl = $('#float-studio');
   let floatDragged = false;
   let dragState = null;
+  let resizeState = null;
+
+  function applySavedFloatSize() {
+    if (S.floatSize && S.floatSize.h) {
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const w = Math.max(320, Math.min(S.floatSize.w || 460, vw - 16));
+      const h = Math.max(260, Math.min(S.floatSize.h, vh - 24));
+      floatEl.style.width = Math.round(w) + 'px';
+      floatEl.style.height = Math.round(h) + 'px';
+    } else {
+      floatEl.style.width = '';
+      floatEl.style.height = '';
+    }
+  }
 
   function clampFloatToViewport() {
     if (!S.sel.open || floatEl.classList.contains('hidden')) return;
     const vw = window.innerWidth, vh = window.innerHeight;
+    if (floatEl.style.height) {
+      const ch = Math.max(260, Math.min(parseFloat(floatEl.style.height), vh - 24));
+      floatEl.style.height = Math.round(ch) + 'px';
+    }
+    if (floatEl.style.width) {
+      const cw = Math.max(320, Math.min(parseFloat(floatEl.style.width), vw - 16));
+      floatEl.style.width = Math.round(cw) + 'px';
+    }
     const r = floatEl.getBoundingClientRect();
     const w = r.width || Math.min(460, vw * 0.94);
     const h = Math.min(r.height || 360, vh - 24);
@@ -199,9 +236,10 @@
   }
 
   function positionFloat(rect) {
+    applySavedFloatSize();
     const vw = window.innerWidth, vh = window.innerHeight;
-    const fw = Math.min(460, vw * 0.94);
-    const estH = Math.min(580, vh - 40);
+    const fw = (S.floatSize && S.floatSize.w) ? Math.min(S.floatSize.w, vw - 16) : Math.min(460, vw * 0.94);
+    const estH = (S.floatSize && S.floatSize.h) ? Math.min(S.floatSize.h, vh - 24) : Math.min(580, vh - 40);
     let left, top;
     if (vw >= 1120 && rect) {
       const rightSpace = vw - rect.right;
@@ -224,8 +262,25 @@
     requestAnimationFrame(clampFloatToViewport);
   }
 
-  // Drag floating popover by its blue header (.fs-head)
+  // Drag floating popover by its blue header (.fs-head) OR resize from bottom-right corner (.fs-resizer)
   floatEl.addEventListener('pointerdown', e => {
+    const resizer = e.target.closest('.fs-resizer');
+    if (resizer) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = floatEl.getBoundingClientRect();
+      resizeState = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        origW: rect.width,
+        origH: rect.height,
+        left: rect.left,
+        top: rect.top
+      };
+      try { resizer.setPointerCapture(e.pointerId); } catch {}
+      return;
+    }
     const head = e.target.closest('.fs-head');
     if (!head || e.target.closest('button')) return;
     e.preventDefault();
@@ -242,6 +297,17 @@
     try { head.setPointerCapture(e.pointerId); } catch {}
   });
   window.addEventListener('pointermove', e => {
+    if (resizeState && e.pointerId === resizeState.pointerId) {
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const maxW = Math.max(320, vw - resizeState.left - 8);
+      const maxH = Math.max(260, vh - resizeState.top - 8);
+      const newW = Math.max(320, Math.min(maxW, resizeState.origW + (e.clientX - resizeState.startX)));
+      const newH = Math.max(260, Math.min(maxH, resizeState.origH + (e.clientY - resizeState.startY)));
+      floatEl.style.width = Math.round(newW) + 'px';
+      floatEl.style.height = Math.round(newH) + 'px';
+      S.floatSize = { w: Math.round(newW), h: Math.round(newH) };
+      return;
+    }
     if (!dragState || e.pointerId !== dragState.pointerId) return;
     const vw = window.innerWidth, vh = window.innerHeight;
     const r = floatEl.getBoundingClientRect();
@@ -253,6 +319,10 @@
     floatEl.style.top = Math.round(nextTop) + 'px';
   });
   function endDrag(e) {
+    if (resizeState && (!e || e.pointerId === undefined || e.pointerId === resizeState.pointerId)) {
+      if (S.floatSize) store.set('btfd_float_size_v1', S.floatSize);
+      resizeState = null;
+    }
     if (!dragState) return;
     if (e && e.pointerId !== undefined && e.pointerId !== dragState.pointerId) return;
     const head = floatEl.querySelector('.fs-head');
@@ -333,13 +403,15 @@
       h += `</div>`;
     }
     h += `</div>`;
-    // Pinned footer so "Add to Google Sheet" is ALWAYS visible & clickable without overflowing screen
+    // Pinned footer with bottom-right resize handle
+    h += `<div class="fs-foot">`;
     if (mistakes.length) {
-      h += `<div class="fs-foot">
-        <button type="button" class="pri" data-fs="push-sheet" ${st.syncing ? 'disabled' : ''}>${st.syncing ? '☁️ 写入中…' : (S.webhookUrl ? '📥 一键写入 Google 表格' : '📥 加入到 Google 表格')}</button>
-        <button type="button" data-fs="copy-tsv">📋 复制为表格行</button>
-      </div>`;
+      h += `<button type="button" class="pri" data-fs="push-sheet" ${st.syncing ? 'disabled' : ''}>${st.syncing ? '☁️ 写入中…' : (S.webhookUrl ? '📥 一键写入 Google 表格' : '📥 加入到 Google 表格')}</button>
+        <button type="button" data-fs="copy-tsv">📋 复制为表格行</button>`;
+    } else {
+      h += `<span style="font-size:12px;color:var(--mute)">拖拽右下角可自由调整浮层宽高</span>`;
     }
+    h += `<div class="fs-resizer" title="拖拽调整大小"></div></div>`;
     floatEl.innerHTML = h;
     const ta = $('#fs-ta');
     if (ta) ta.addEventListener('input', () => { S.sel.draft = ta.value; });
@@ -428,6 +500,7 @@
       </label>
       <div class="fs-btns" style="margin-top:8px">
         <button class="pri" data-sm="save">保存链接</button>
+        <button data-sm="test">🧪 测试连接</button>
         ${unsynced.length ? `<button class="ok" data-sm="flush">☁️ 立即写入待同步的 ${unsynced.length} 条错词</button>` : ''}
         ${S.pendingRows.length ? `<button data-sm="copy-all">📋 复制全部待同步 (${unsynced.length || S.pendingRows.length} 条)</button>` : ''}
         <button data-sm="close">关闭</button>
@@ -456,6 +529,17 @@
         store.set('btfd_sheet_webhook_v1', S.webhookUrl);
         $('#sm-st', d).textContent = '已保存 ✔';
         renderTopOnly();
+      }
+      if (m === 'test') {
+        S.webhookUrl = ($('#wh-in', d).value || '').trim();
+        store.set('btfd_sheet_webhook_v1', S.webhookUrl);
+        $('#sm-st', d).textContent = '正在测试连接 Google Apps Script…';
+        try {
+          const res = await pushRowsToGoogleSheet([], 'ping');
+          $('#sm-st', d).innerHTML = `<span style="color:#16a34a;font-weight:700">✅ 连接成功！${res.sheet ? `表格「${esc(res.sheet)}」当前共 ${res.lastRow} 行。` : ''}</span>`;
+        } catch (err) {
+          $('#sm-st', d).innerHTML = `<span style="color:#dc2626;font-weight:700">❌ 连接失败：${esc(err.message)}</span>`;
+        }
       }
       if (m === 'copy-all') {
         const list = unsynced.length ? unsynced : S.pendingRows;
