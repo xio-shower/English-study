@@ -114,8 +114,8 @@
       ...loadJSON(STORAGE_KEYS.ETYMOLOGY_CACHE, {}),
     },
     phoneticsCache: {
-      ...(window.WORD_PHONETICS_DICT || {}),
       ...loadJSON(STORAGE_KEYS.PHONETICS_CACHE, {}),
+      ...(window.WORD_PHONETICS_DICT || {}),
     },
     variantsCache: loadJSON(STORAGE_KEYS.VARIANTS_CACHE, {}),
     posTenseLoading: {},
@@ -2819,28 +2819,23 @@
       const cleaned = String(rawWord)
         .replace(/\[[^\]]*\]/g, " ")
         .replace(/（[^）]*）/g, " ")
-        .replace(/[\u4e00-\u9fff]+/g, " ");
+        .replace(/[\u4e00-\u9fff]+/g, " ")
+        .trim();
+      // Only show phonetic badge for single words (hyphenated compounds allowed); skip phrases & sentences
       const matches = cleaned.match(/[A-Za-z]+(?:['’\-][A-Za-z]+)*/g) || [];
-      if (!matches.length) return "";
-      const parts = [];
-      let foundAny = false;
-      for (const m of matches) {
-        const tok = m.replace(/’/g, "'").toLowerCase();
-        let ipa = lookupTokenIPA(tok, isUK);
-        if (!ipa && tok.includes("-")) {
-          const subs = tok.split("-").map((s) => lookupTokenIPA(s, isUK)).filter(Boolean);
-          if (subs.length) ipa = subs.join(" ");
-        }
-        if (ipa) {
-          parts.push(ipa);
-          foundAny = true;
-        } else {
-          fetchTokenPhonetic(tok);
-        }
+      if (matches.length !== 1) return "";
+      const tok = matches[0].replace(/’/g, "'").toLowerCase();
+      let ipa = lookupTokenIPA(tok, isUK);
+      if (!ipa && tok.includes("-")) {
+        const subs = tok.split("-").map((s) => lookupTokenIPA(s, isUK)).filter(Boolean);
+        if (subs.length) ipa = subs.join(" ");
       }
-      if (!foundAny) return "";
+      if (!ipa) {
+        fetchTokenPhonetic(tok);
+        return "";
+      }
       const label = isUK ? "英" : "美";
-      return `<button type="button" class="word-phonetic-badge" data-action="speak-word" title="点击听${isUK ? "英式" : "美式"}发音"><span class="word-phonetic-accent">${label}</span><span>/${escapeHTML(parts.join(" "))}/</span></button>`;
+      return `<button type="button" class="word-phonetic-badge" data-action="speak-word" title="点击听${isUK ? "英式" : "美式"}发音"><span class="word-phonetic-accent">${label}</span><span>/${escapeHTML(ipa)}/</span></button>`;
     }
 
     const phoneticHTML = buildWordPhoneticHTML(w.word);
