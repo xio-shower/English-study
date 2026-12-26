@@ -206,22 +206,32 @@ a:hover{text-decoration:underline}
 }
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
-/* Collected mistake-word highlight (theme blue background only) */
+/* Collected mistake-word highlight (10% theme blue background, double-click to master) */
 mark.bk-collected{
-  background:rgba(0,122,255,.16);
+  background:rgba(0,122,255,.1);
   color:inherit;
   padding:1px 3px;
   border-radius:4px;
-  cursor:help;
+  cursor:pointer;
   transition:background var(--spring);
 }
 mark.bk-collected:hover{
-  background:rgba(0,122,255,.26);
+  background:rgba(0,122,255,.18);
+}
+mark.bk-collected.is-mastered{
+  background:transparent;
+  padding:0;
+}
+mark.bk-collected.is-mastered:hover{
+  background:rgba(52,199,89,.14);
 }
 body.theme-dark mark.bk-collected{
-  background:rgba(10,132,255,.28);
+  background:rgba(10,132,255,.14);
   color:inherit;
 }
 body.theme-dark mark.bk-collected:hover{
-  background:rgba(10,132,255,.4);
+  background:rgba(10,132,255,.24);
+}
+body.theme-dark mark.bk-collected.is-mastered{
+  background:transparent;
 }

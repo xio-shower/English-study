@@ -63,6 +63,11 @@
   /* ---------------- Collected Mistake Words Highlighter (Theme Blue) ---------------- */
   const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/1Ho3WWDmm6kod9JoKVz87UOcsje7fBaWclRo2QbGO9-c/export?format=csv&gid=0';
   const COLLECTED_CACHE_KEY = 'btfd_collected_words_v1';
+  const MASTERED_TERMS_KEY = 'btfd_mastered_terms_v1';
+  const masteredTerms = new Set(store.get(MASTERED_TERMS_KEY, []));
+  function saveMasteredTerms() {
+    store.set(MASTERED_TERMS_KEY, Array.from(masteredTerms));
+  }
   const STOP_WORDS = new Set(['a','an','the','of','to','in','on','at','by','or','and','for','is','are','was','were','be','as','it','if','no','so','do','up','we','he','she','my','our','your','this','that','with','from','into','than','then','over','just','more','some','such','very','also']);
   let collectedMap = new Map(); // lowerTerm -> translation
   let collectedRegex = null;
@@ -141,8 +146,11 @@
       const matched = m[0];
       const key = matched.replace(/\s+/g, ' ').toLowerCase();
       const trans = collectedMap.get(key) || '';
-      const tip = trans ? `已收录 · ${trans}` : '错题本已收录';
-      out += `<mark class="bk-collected" title="${esc(tip)}">${esc(matched)}</mark>`;
+      const isMastered = masteredTerms.has(key);
+      const tip = isMastered
+        ? (trans ? `已掌握（双击恢复标记） · ${trans}` : '已掌握（双击恢复标记）')
+        : (trans ? `已收录（双击标记已掌握） · ${trans}` : '错题本已收录（双击标记已掌握）');
+      out += `<mark class="bk-collected${isMastered ? ' is-mastered' : ''}" data-term="${esc(key)}" title="${esc(tip)}">${esc(matched)}</mark>`;
       last = m.index + matched.length;
       if (m.index === collectedRegex.lastIndex) collectedRegex.lastIndex++;
     }
@@ -958,6 +966,30 @@
           .catch(() => { location.href = v === 'course' ? '../index.html' : '../words/index.html'; });
       }
     }
+  });
+
+  document.addEventListener('dblclick', e => {
+    const mk = e.target && e.target.closest ? e.target.closest('mark.bk-collected') : null;
+    if (!mk) return;
+    const key = (mk.dataset.term || mk.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!key) return;
+    try { const sel = window.getSelection && window.getSelection(); if (sel) sel.removeAllRanges(); } catch {}
+    if (typeof hideSelFab === 'function') hideSelFab();
+    const trans = collectedMap.get(key) || '';
+    const nowMastered = !masteredTerms.has(key);
+    if (nowMastered) masteredTerms.add(key);
+    else masteredTerms.delete(key);
+    saveMasteredTerms();
+    document.querySelectorAll('mark.bk-collected').forEach(el => {
+      const ek = (el.dataset.term || el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (ek === key) {
+        el.classList.toggle('is-mastered', nowMastered);
+        el.title = nowMastered
+          ? (trans ? `已掌握（双击恢复标记） · ${trans}` : '已掌握（双击恢复标记）')
+          : (trans ? `已收录（双击标记已掌握） · ${trans}` : '错题本已收录（双击标记已掌握）');
+      }
+    });
+    toast(nowMastered ? `✓ 已将「${mk.textContent}」标记为已掌握` : `已恢复「${mk.textContent}」的蓝色标记`);
   });
 
   // Boot & auto-restore last reading position!
