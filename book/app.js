@@ -60,6 +60,126 @@
     store.set('btfd_reader_pos_v1', { chapIdx: S.chapIdx, blockId: S.lastBlockId, ts: Date.now() });
   }
 
+  /* ---------------- Collected Mistake Words Highlighter (Theme Blue) ---------------- */
+  const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/1Ho3WWDmm6kod9JoKVz87UOcsje7fBaWclRo2QbGO9-c/export?format=csv&gid=0';
+  const COLLECTED_CACHE_KEY = 'btfd_collected_words_v1';
+  const STOP_WORDS = new Set(['a','an','the','of','to','in','on','at','by','or','and','for','is','are','was','were','be','as','it','if','no','so','do','up','we','he','she','my','our','your','this','that','with','from','into','than','then','over','just','more','some','such','very','also']);
+  let collectedMap = new Map(); // lowerTerm -> translation
+  let collectedRegex = null;
+
+  function parseCsvRows(text) {
+    const rows = [];
+    let row = [], cell = '', inQ = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQ) {
+        if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') inQ = false;
+        else cell += ch;
+      } else {
+        if (ch === '"') inQ = true;
+        else if (ch === ',') { row.push(cell); cell = ''; }
+        else if (ch === '\n') { row.push(cell.replace(/\r$/, '')); rows.push(row); row = []; cell = ''; }
+        else cell += ch;
+      }
+    }
+    if (cell || row.length) { row.push(cell.replace(/\r$/, '')); rows.push(row); }
+    return rows;
+  }
+
+  function cleanTermForMatch(raw) {
+    return String(raw || '')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/（[^）]*）/g, ' ')
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\/[^/]*\//g, ' ')
+      .replace(/\s*\.\.\.\s*/g, ' ')
+      .replace(/[\u4e00-\u9fff]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+  }
+
+  function buildCollectedMatcher(items) {
+    collectedMap = new Map();
+    const terms = [];
+    const seen = new Set();
+    for (const it of (items || [])) {
+      const rawW = String(it.w || '').trim();
+      const trans = String(it.t || '').trim();
+      // Split slash-separated alternatives like "for-profit / non-profit"
+      const parts = rawW.split(/\s*\/\s*/);
+      for (const p of parts) {
+        const cleaned = cleanTermForMatch(p);
+        if (!cleaned || cleaned.length < 3) continue;
+        const low = cleaned.toLowerCase();
+        if (STOP_WORDS.has(low)) continue;
+        // Skip placeholder-only or too-long sentence entries
+        if (!/[a-z]/.test(low) || cleaned.split(' ').length > 8) continue;
+        if (!seen.has(low)) {
+          seen.add(low);
+          terms.push(cleaned);
+          collectedMap.set(low, trans);
+        }
+      }
+    }
+    // Longest phrases first so multi-word matches win over partial single words
+    terms.sort((a, b) => b.length - a.length);
+    if (!terms.length) { collectedRegex = null; return; }
+    const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    collectedRegex = new RegExp('\\b(' + terms.map(escRe).join('|') + ')\\b', 'gi');
+  }
+
+  function highlightCollected(text) {
+    if (!collectedRegex || !text) return esc(text);
+    const src = String(text);
+    let out = '', last = 0;
+    collectedRegex.lastIndex = 0;
+    let m;
+    while ((m = collectedRegex.exec(src)) !== null) {
+      if (m.index > last) out += esc(src.slice(last, m.index));
+      const matched = m[0];
+      const key = matched.replace(/\s+/g, ' ').toLowerCase();
+      const trans = collectedMap.get(key) || '';
+      const tip = trans ? `已收录 · ${trans}` : '错题本已收录';
+      out += `<mark class="bk-collected" title="${esc(tip)}">${esc(matched)}</mark>`;
+      last = m.index + matched.length;
+      if (m.index === collectedRegex.lastIndex) collectedRegex.lastIndex++;
+    }
+    if (last < src.length) out += esc(src.slice(last));
+    return out;
+  }
+
+  function loadCollectedWords() {
+    const cached = store.get(COLLECTED_CACHE_KEY, null);
+    if (cached && Array.isArray(cached.items) && cached.items.length) {
+      buildCollectedMatcher(cached.items);
+    }
+    fetch(SHEET_CSV_URL, { cache: 'no-store' })
+      .then(r => r.ok ? r.text() : Promise.reject(new Error('CSV fetch failed')))
+      .then(csv => {
+        const rows = parseCsvRows(csv);
+        const items = [];
+        for (let i = 2; i < rows.length; i++) {
+          const w = (rows[i][0] || '').trim();
+          const t = (rows[i][1] || '').trim();
+          if (w) items.push({ w, t });
+        }
+        if (items.length) {
+          const prevLen = cached && Array.isArray(cached.items) ? cached.items.length : 0;
+          store.set(COLLECTED_CACHE_KEY, { items, ts: Date.now() });
+          buildCollectedMatcher(items);
+          // Re-render paragraphs to show highlights (without resetting scroll position)
+          if (!prevLen || prevLen !== items.length) {
+            const y = window.scrollY;
+            renderMain();
+            window.scrollTo(0, y);
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
   /* ---------------- Audio ---------------- */
   function speak(text) {
     if (!text) return;
@@ -627,7 +747,7 @@
       const note = S.notes[b.id];
       const cls = `blk blk-${b.type}${isBk ? ' is-bookmark' : ''}${note ? ' is-translated' : ''}`;
       return `<div class="${cls}" data-bid="${esc(b.id)}">
-        <div class="blk-txt">${esc(b.text)}</div>
+        <div class="blk-txt">${(b.type === 'p' || b.type === 'li' || b.type === 'quote') ? highlightCollected(b.text) : esc(b.text)}</div>
         <div class="blk-acts">
           <button data-trans-blk="${esc(b.id)}" title="翻译并 AI 批改本段">✍️</button>
           <button data-speak-blk="${esc(b.id)}" title="朗读本段">🔊</button>
@@ -841,6 +961,7 @@
   });
 
   // Boot & auto-restore last reading position!
+  loadCollectedWords();
   const initTarget = (S.bookmark && S.bookmark.blockId) ? S.bookmark.blockId : S.lastBlockId;
   renderMain(initTarget);
   if (initTarget) toast('📍 已恢复上次阅读位置');
