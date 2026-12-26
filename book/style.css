@@ -87,13 +87,13 @@ a:hover{text-decoration:underline}
 .toc-title{font-size:13.5px;font-weight:600;line-height:1.35;margin-top:2px;letter-spacing:-.01em}
 .toc-meta{font-size:11.5px;color:var(--mute);margin-top:2px}
 
-.reader-main{padding:28px 32px 96px;display:flex;justify-content:center}
-@media(max-width:640px){.reader-main{padding:14px 12px 96px}}
+.reader-main{padding:24px 20px 96px 24px;display:flex;justify-content:stretch;min-width:0}
+@media(max-width:960px){.reader-main{padding:16px 14px 96px}}
 .page-sheet{
-  width:100%;max-width:780px;background:var(--paper);border:1px solid var(--line-soft);
-  border-radius:22px;padding:42px 52px;box-shadow:var(--shadow-sm);
+  width:100%;max-width:none;background:var(--paper);border:1px solid var(--line-soft);
+  border-radius:22px;padding:38px 44px;box-shadow:var(--shadow-sm);min-width:0;
 }
-@media(max-width:640px){.page-sheet{padding:24px 20px;border-radius:18px}}
+@media(max-width:640px){.page-sheet{padding:24px 18px;border-radius:18px}}
 
 .chap-header{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:28px}
 .chap-kicker{font-size:12.5px;font-weight:700;color:var(--pri);text-transform:uppercase;letter-spacing:.08em}

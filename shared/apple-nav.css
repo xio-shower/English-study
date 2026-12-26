@@ -228,14 +228,14 @@ html.agn-page-words .word-locator {
   top: calc(var(--agn-total-h) + 122px) !important;
 }
 
-/* Book module: slim secondary toolbar below global nav */
+/* Book module: slim secondary toolbar aligned to 1200px centered container */
 html.agn-page-book .top {
   top: var(--agn-total-h) !important;
   background: var(--agn-bg) !important;
   color: var(--agn-ink) !important;
   border-bottom: 1px solid var(--agn-border) !important;
   box-shadow: none !important;
-  padding: 7px 18px !important;
+  padding: 7px max(20px, calc((100% - 1200px) / 2 + 20px)) !important;
 }
 html.agn-page-book .top .brand span {
   font-size: 13px;
