@@ -1,4 +1,4 @@
-/* Unified Apple HIG Global Navigation Bar — Single Row (Left: 4 Hubs, Right: Sub-module Tabs) */
+/* Unified Apple HIG Global Navigation Bar — Single Row, 1400px Centered Container */
 (function () {
   "use strict";
 
@@ -25,6 +25,14 @@
     return "roots";
   }
 
+  function detectPhoneticsRoute() {
+    const h = (window.location.hash || "").toLowerCase();
+    if (h.startsWith("#/rules")) return "rules";
+    if (h.startsWith("#/quiz")) return "quiz";
+    if (h.startsWith("#/method")) return "method";
+    return "all48";
+  }
+
   const page = detectPage();
   document.documentElement.classList.add("agn-page-" + page);
 
@@ -34,7 +42,7 @@
       const r = detectIeltsRoute();
       return r === "daily" ? { hub: "reading", sub: "daily" } : { hub: "words", sub: r };
     }
-    if (page === "phonetics") return { hub: "phonetics", sub: "" };
+    if (page === "phonetics") return { hub: "phonetics", sub: detectPhoneticsRoute() };
     if (page === "course") return { hub: "course", sub: "" };
     return { hub: "words", sub: "wordbook" };
   }
@@ -76,6 +84,14 @@
         { id: "daily", label: "分级阅读与翻译", href: base + "/ielts/index.html#/daily" },
       ];
     }
+    if (hub === "phonetics") {
+      return [
+        { id: "all48", label: "48 音标", href: base + "/phonetics/index.html#/" },
+        { id: "rules", label: "听音锁拼写规律", href: base + "/phonetics/index.html#/rules" },
+        { id: "quiz", label: "听写训练", href: base + "/phonetics/index.html#/quiz" },
+        { id: "method", label: "学习方法", href: base + "/phonetics/index.html#/method" },
+      ];
+    }
     return [];
   }
 
@@ -107,10 +123,10 @@
               }</a>`
           )
           .join("")}</div>`
-      : `<div class="agn-right-label">${hub === "course" ? "新概念第二册" : "48 国际音标"}</div>`;
+      : `<div class="agn-right-label">新概念第二册</div>`;
 
     nav.innerHTML =
-      `<div class="agn-main">` +
+      `<div class="agn-inner">` +
       `<div class="agn-left">` +
       `<a class="agn-brand" href="${base}/index.html" title="English Study"><span class="agn-logo">En</span></a>` +
       `<div class="agn-seg">${segHTML}</div>` +
