@@ -247,7 +247,7 @@ html.agn-page-book .sidebar {
   height: calc(100vh - var(--agn-total-h) - 46px) !important;
 }
 
-/* IELTS module: hide duplicate dark brand & old 7-tab <nav>, keep sleek utility toolbar */
+/* IELTS module: hide duplicate dark brand & old 7-tab <nav>, align sleek utility toolbar to 1200px */
 html.agn-page-ielts body {
   background: #f5f5f7 !important;
   color: #1d1d1f !important;
@@ -261,7 +261,7 @@ html.agn-page-ielts .top {
   color: #1d1d1f !important;
   border-bottom: 1px solid var(--agn-border) !important;
   box-shadow: none !important;
-  padding: 6px 18px !important;
+  padding: 6px max(20px, calc((100% - 1200px) / 2 + 20px)) !important;
   justify-content: flex-end;
 }
 html.agn-page-ielts .top .brand,
@@ -281,7 +281,7 @@ html.agn-page-ielts .top .tools button:hover {
   color: #007aff !important;
 }
 
-/* Phonetics module: hide duplicate brand & <nav> (now in top bar!), keep sleek utility toolbar */
+/* Phonetics module: hide duplicate brand & <nav>, align sleek utility toolbar to 1200px */
 html.agn-page-phonetics body {
   background: #f5f5f7 !important;
   color: #1d1d1f !important;
@@ -294,7 +294,8 @@ html.agn-page-phonetics .top {
   backdrop-filter: saturate(180%) blur(18px);
   color: #1d1d1f !important;
   border-bottom: 1px solid var(--agn-border) !important;
-  padding: 6px 18px !important;
+  box-shadow: none !important;
+  padding: 6px max(20px, calc((100% - 1200px) / 2 + 20px)) !important;
   justify-content: flex-end;
 }
 html.agn-page-phonetics .top .brand,
@@ -314,7 +315,7 @@ html.agn-page-phonetics .top .tools button:hover {
   color: #007aff !important;
 }
 
-/* Course module (NCE2): Apple Frosted Glass styling */
+/* Course module (NCE2 catalog & all 96 lesson pages): Apple HIG Frosted Glass */
 html.agn-page-course body {
   background: #f5f5f7 !important;
   color: #1d1d1f !important;
@@ -326,4 +327,8 @@ html.agn-page-course .topbar {
   -webkit-backdrop-filter: saturate(180%) blur(18px);
   backdrop-filter: saturate(180%) blur(18px);
   border-bottom: 1px solid var(--agn-border) !important;
+  box-shadow: none !important;
+}
+html.agn-page-course .topbar-inner {
+  max-width: 1200px !important;
 }
