@@ -1,0 +1,346 @@
+/* Unified Apple Design System / HIG Global Navigation Bar (shared across all modules) */
+:root {
+  --agn-h: 52px;
+  --agn-sub-h: 42px;
+  --agn-total-h: var(--agn-h);
+  --agn-bg: rgba(255, 255, 255, 0.8);
+  --agn-sub-bg: rgba(245, 245, 247, 0.82);
+  --agn-border: rgba(60, 60, 67, 0.14);
+  --agn-ink: #1d1d1f;
+  --agn-mute: #6e6e73;
+  --agn-accent: #007aff;
+  --agn-accent-soft: rgba(0, 122, 255, 0.1);
+  --agn-seg-bg: rgba(118, 118, 128, 0.12);
+  --agn-seg-active: #ffffff;
+  --agn-seg-shadow: 0 2px 6px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.04);
+  --agn-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Noto Sans SC", "Helvetica Neue", sans-serif;
+  --agn-spring: 220ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+html.agn-has-sub {
+  --agn-total-h: calc(var(--agn-h) + var(--agn-sub-h));
+}
+
+body.theme-sepia {
+  --agn-bg: rgba(252, 249, 242, 0.84);
+  --agn-sub-bg: rgba(246, 241, 231, 0.86);
+  --agn-border: rgba(105, 84, 56, 0.16);
+}
+
+body.theme-dark {
+  --agn-bg: rgba(28, 28, 30, 0.82);
+  --agn-sub-bg: rgba(18, 18, 20, 0.84);
+  --agn-border: rgba(255, 255, 255, 0.14);
+  --agn-ink: #f5f5f7;
+  --agn-mute: #98989d;
+  --agn-accent: #0a84ff;
+  --agn-accent-soft: rgba(10, 132, 255, 0.18);
+  --agn-seg-bg: rgba(118, 118, 128, 0.28);
+  --agn-seg-active: #3a3a3c;
+  --agn-seg-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+}
+
+body.is-locked #apple-global-nav {
+  display: none !important;
+}
+
+#apple-global-nav {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  width: 100%;
+  font-family: var(--agn-font);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.agn-main {
+  height: var(--agn-h);
+  padding: 0 20px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  background: var(--agn-bg);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--agn-border);
+}
+
+.agn-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--agn-ink);
+  text-decoration: none;
+  font-weight: 650;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  justify-self: start;
+  white-space: nowrap;
+}
+.agn-brand:hover {
+  text-decoration: none;
+  opacity: 0.85;
+}
+.agn-logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: linear-gradient(145deg, #0a84ff, #0055d4);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  box-shadow: 0 2px 6px rgba(0, 122, 255, 0.28);
+  flex-shrink: 0;
+}
+
+/* Apple Segmented Control (4 Primary Hubs) */
+.agn-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9999px;
+  background: var(--agn-seg-bg);
+  justify-self: center;
+}
+.agn-seg a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 15px;
+  border-radius: 9999px;
+  font-size: 13.5px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  color: var(--agn-ink);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--agn-spring), color var(--agn-spring), box-shadow var(--agn-spring), transform 120ms ease;
+}
+.agn-seg a:hover {
+  text-decoration: none;
+  color: var(--agn-accent);
+}
+.agn-seg a:active {
+  transform: scale(0.96);
+}
+.agn-seg a.is-active {
+  background: var(--agn-seg-active);
+  color: var(--agn-ink);
+  font-weight: 650;
+  box-shadow: var(--agn-seg-shadow);
+}
+
+.agn-right {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--agn-mute);
+  white-space: nowrap;
+}
+
+/* Sub-module Tab Bar */
+.agn-sub {
+  min-height: var(--agn-sub-h);
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--agn-sub-bg);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  backdrop-filter: saturate(180%) blur(18px);
+  border-bottom: 1px solid var(--agn-border);
+}
+.agn-sub::-webkit-scrollbar {
+  display: none;
+}
+.agn-sub a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--agn-mute);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--agn-spring), color var(--agn-spring), transform 120ms ease;
+}
+.agn-sub a:hover {
+  color: var(--agn-ink);
+  background: rgba(118, 118, 128, 0.1);
+  text-decoration: none;
+}
+.agn-sub a:active {
+  transform: scale(0.96);
+}
+.agn-sub a.is-active {
+  color: var(--agn-accent);
+  background: var(--agn-accent-soft);
+  font-weight: 650;
+}
+.agn-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  background: #ff3b30;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+@media (max-width: 720px) {
+  .agn-main {
+    grid-template-columns: auto 1fr;
+    padding: 0 12px;
+  }
+  .agn-brand-text,
+  .agn-right {
+    display: none;
+  }
+  .agn-seg {
+    justify-self: end;
+  }
+  .agn-seg a {
+    padding: 5px 10px;
+    font-size: 12.5px;
+  }
+  .agn-sub {
+    justify-content: flex-start;
+    padding: 0 10px;
+  }
+}
+
+/* === Harmonize existing module headers beneath the unified Apple global nav === */
+#section-switcher {
+  display: none !important;
+}
+
+/* Words module: push sticky header below global nav */
+html.agn-page-words .site-header {
+  top: var(--agn-total-h) !important;
+}
+html.agn-page-words .word-locator {
+  top: calc(var(--agn-total-h) + 122px) !important;
+}
+
+/* Book module: slim secondary toolbar below global nav */
+html.agn-page-book .top {
+  top: var(--agn-total-h) !important;
+  background: var(--agn-bg) !important;
+  color: var(--agn-ink) !important;
+  border-bottom: 1px solid var(--agn-border) !important;
+  box-shadow: none !important;
+  padding: 7px 20px !important;
+}
+html.agn-page-book .top .brand span {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--agn-mute);
+}
+html.agn-page-book .sidebar {
+  top: calc(var(--agn-total-h) + 46px) !important;
+  height: calc(100vh - var(--agn-total-h) - 46px) !important;
+}
+
+/* IELTS module: hide duplicate dark brand & old 7-tab <nav>, keep sleek utility toolbar */
+html.agn-page-ielts body {
+  background: #f5f5f7 !important;
+  color: #1d1d1f !important;
+  font-family: var(--agn-font) !important;
+}
+html.agn-page-ielts .top {
+  top: var(--agn-total-h) !important;
+  background: rgba(255, 255, 255, 0.78) !important;
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  backdrop-filter: saturate(180%) blur(18px);
+  color: #1d1d1f !important;
+  border-bottom: 1px solid var(--agn-border) !important;
+  box-shadow: none !important;
+  padding: 6px 20px !important;
+  justify-content: flex-end;
+}
+html.agn-page-ielts .top .brand,
+html.agn-page-ielts .top nav {
+  display: none !important;
+}
+html.agn-page-ielts .top .tools button {
+  background: rgba(118, 118, 128, 0.1) !important;
+  color: #1d1d1f !important;
+  border: 1px solid transparent !important;
+  border-radius: 9999px !important;
+  font-size: 12.5px !important;
+  padding: 5px 12px !important;
+}
+html.agn-page-ielts .top .tools button:hover {
+  background: rgba(0, 122, 255, 0.12) !important;
+  color: #007aff !important;
+}
+
+/* Phonetics module: convert dark indigo top bar to Apple Frosted Glass sub-toolbar */
+html.agn-page-phonetics body {
+  background: #f5f5f7 !important;
+  color: #1d1d1f !important;
+  font-family: var(--agn-font) !important;
+}
+html.agn-page-phonetics .top {
+  top: var(--agn-total-h) !important;
+  background: rgba(245, 245, 247, 0.85) !important;
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  backdrop-filter: saturate(180%) blur(18px);
+  color: #1d1d1f !important;
+  border-bottom: 1px solid var(--agn-border) !important;
+  padding: 7px 20px !important;
+}
+html.agn-page-phonetics .top .brand {
+  display: none !important;
+}
+html.agn-page-phonetics .top nav a {
+  color: #6e6e73 !important;
+  border-radius: 9999px !important;
+  font-weight: 550 !important;
+  font-size: 13px !important;
+}
+html.agn-page-phonetics .top nav a.on,
+html.agn-page-phonetics .top nav a:hover {
+  background: rgba(0, 122, 255, 0.1) !important;
+  color: #007aff !important;
+}
+html.agn-page-phonetics .top .tools button {
+  background: rgba(118, 118, 128, 0.1) !important;
+  color: #1d1d1f !important;
+  border: 1px solid transparent !important;
+  border-radius: 9999px !important;
+}
+
+/* Course module (NCE2): Apple Frosted Glass styling */
+html.agn-page-course body {
+  background: #f5f5f7 !important;
+  color: #1d1d1f !important;
+  font-family: var(--agn-font) !important;
+}
+html.agn-page-course .topbar {
+  top: var(--agn-total-h) !important;
+  background: rgba(255, 255, 255, 0.78) !important;
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  backdrop-filter: saturate(180%) blur(18px);
+  border-bottom: 1px solid var(--agn-border) !important;
+}
