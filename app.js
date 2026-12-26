@@ -1521,6 +1521,78 @@
     renderCurrentView();
   }
 
+  function getSheetProxyUrl() {
+    const host = (window.location && window.location.hostname) || "";
+    if (/\.vercel\.app$/i.test(host)) return "/api/sheets/append";
+    return "https://english-study-puce.vercel.app/api/sheets/append";
+  }
+
+  async function deleteWordAndSheetRow(w, btnEl) {
+    if (!w) return;
+    const confirmed = window.confirm(
+      `确定要删除「${w.word}」吗？\n\n点击「确定」将从网页词库移除，并同步删除 Google 表格中的对应行。`
+    );
+    if (!confirmed) return;
+
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.style.opacity = "0.6";
+    }
+
+    // Remove locally first for instant feedback
+    const key = w.key;
+    state.words = state.words.filter((item) => item.key !== key);
+    if (Array.isArray(state.dailyQueue)) {
+      state.dailyQueue = state.dailyQueue.filter((k) => k !== key);
+    }
+    if (state.newWordKeys && state.newWordKeys.has) {
+      state.newWordKeys.delete(key);
+    }
+    saveJSON(STORAGE_KEYS.CACHE, {
+      sheetId: state.config.sheetId,
+      gid: state.config.gid,
+      title: state.title,
+      words: state.words,
+      syncedAt: state.lastSyncAt || Date.now(),
+    });
+    saveDailySession();
+    updateHeaderStats();
+    renderCurrentView();
+
+    // Sync deletion to Google Sheet via Vercel proxy -> Apps Script
+    try {
+      const resp = await fetch(getSheetProxyUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "delete",
+          word: w.word,
+          translation: w.translation || "",
+          sentence: w.sentence || "",
+        }),
+      });
+      let data = {};
+      try {
+        data = await resp.json();
+      } catch {}
+
+      if (resp.ok && data && data.ok && typeof data.deleted === "number") {
+        if (data.deleted > 0) {
+          showToast(`已删除「${w.word}」，并从 Google 表格移除 ${data.deleted} 行`);
+        } else {
+          showToast(`已从网页移除「${w.word}」（表格中未找到匹配行）`);
+        }
+      } else if (data && data.needsUpgrade) {
+        showToast(`已从网页移除「${w.word}」；表格端需更新 Apps Script 删除接口并重新部署新版本`);
+      } else {
+        const msg = (data && data.error) || `HTTP ${resp.status}`;
+        showToast(`已从网页移除「${w.word}」；表格同步删除失败：${msg}`);
+      }
+    } catch (err) {
+      showToast(`已从网页移除「${w.word}」；表格同步请求失败：${err && err.message ? err.message : "网络错误"}`);
+    }
+  }
+
   function isTranslationVisible(key) {
     if (key in state.itemRevealOverrides) {
       return Boolean(state.itemRevealOverrides[key]);
@@ -2864,6 +2936,10 @@
               ${ICONS.checkCircle}
               <span>${prog.mastered ? "已掌握" : "标记掌握"}</span>
             </button>
+            <button type="button" class="btn-delete-word" data-action="delete-word" title="删除此单词（同时删除 Google 表格中的对应行）">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+              <span>删除</span>
+            </button>
           </div>
         </div>
 
@@ -3307,6 +3383,8 @@
       startShadowing(w);
     } else if (action === "toggle-master") {
       toggleMastered(key);
+    } else if (action === "delete-word") {
+      deleteWordAndSheetRow(w, actionEl);
     } else if (action === "toggle-trans") {
       state.itemRevealOverrides[key] = !isTranslationVisible(key);
       saveDailySession();

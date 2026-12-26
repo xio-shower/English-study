@@ -22,9 +22,24 @@ module.exports = async (req, res) => {
       });
     }
 
-    if (action !== "ping" && !rows.length) {
+    if (action !== "ping" && action !== "delete" && !rows.length) {
       return res.status(400).json({ error: "没有需要写入的错词数据" });
     }
+    if (action === "delete" && !String(body.word || "").trim()) {
+      return res.status(400).json({ error: "缺少要删除的单词" });
+    }
+
+    const payload =
+      action === "ping"
+        ? { action: "ping", rows: [] }
+        : action === "delete"
+        ? {
+            action: "delete",
+            word: String(body.word || "").trim(),
+            translation: String(body.translation || "").trim(),
+            sentence: String(body.sentence || "").trim(),
+          }
+        : { rows };
 
     const upstream = await fetch(webhookUrl, {
       method: "POST",
@@ -33,7 +48,7 @@ module.exports = async (req, res) => {
         "Content-Type": "text/plain;charset=utf-8",
         "Accept": "application/json, text/plain, */*",
       },
-      body: JSON.stringify(action === "ping" ? { action: "ping", rows: [] } : { rows }),
+      body: JSON.stringify(payload),
     });
 
     const text = await upstream.text();
@@ -57,6 +72,15 @@ module.exports = async (req, res) => {
       const parsed = JSON.parse(trimmed);
       if (parsed && parsed.ok === false) {
         return res.status(502).json({ error: parsed.error || "Apps Script 返回失败状态" });
+      }
+      if (action === "delete") {
+        if (typeof parsed.deleted !== "number") {
+          return res.status(501).json({
+            error: "Apps Script 尚未支持 delete 操作（请在编辑器更新 doPost 代码并重新部署为新版本）",
+            needsUpgrade: true,
+          });
+        }
+        return res.status(200).json({ ok: true, deleted: parsed.deleted, ...parsed });
       }
       return res.status(200).json({ ok: true, added: typeof parsed.added === "number" ? parsed.added : rows.length, ...parsed });
     } catch {

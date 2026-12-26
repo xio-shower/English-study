@@ -1249,6 +1249,32 @@ kbd {
   gap: 8px;
 }
 
+.btn-delete-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.btn-delete-word:hover {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.btn-delete-word:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .btn-master {
   display: inline-flex;
   align-items: center;
