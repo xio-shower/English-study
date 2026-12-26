@@ -2618,3 +2618,13 @@ select:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.26);
 }
+
+/* === Simplify header controls per user feedback === */
+.stats-group .stat-pill,
+#sync-status-pill,
+#words-online-pill,
+.header-toolbar .segmented,
+#btn-mode-list,
+#btn-order-shuffle {
+  display: none !important;
+}

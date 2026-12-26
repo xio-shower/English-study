@@ -1,4 +1,4 @@
-/* Unified Apple HIG Global Navigation Bar — 4 Primary Hubs + Sub-module Tabs */
+/* Unified Apple HIG Global Navigation Bar — Single Row (Left: 4 Hubs, Right: Sub-module Tabs) */
 (function () {
   "use strict";
 
@@ -26,17 +26,13 @@
   }
 
   const page = detectPage();
-  const htmlEl = document.documentElement;
-  htmlEl.classList.add("agn-page-" + page);
+  document.documentElement.classList.add("agn-page-" + page);
 
   function getActiveHubAndSub() {
-    if (page === "book") {
-      return { hub: "reading", sub: "book" };
-    }
+    if (page === "book") return { hub: "reading", sub: "book" };
     if (page === "ielts") {
       const r = detectIeltsRoute();
-      if (r === "daily") return { hub: "reading", sub: "daily" };
-      return { hub: "words", sub: r };
+      return r === "daily" ? { hub: "reading", sub: "daily" } : { hub: "words", sub: r };
     }
     if (page === "phonetics") return { hub: "phonetics", sub: "" };
     if (page === "course") return { hub: "course", sub: "" };
@@ -86,11 +82,6 @@
   function renderNav() {
     const { hub, sub } = getActiveHubAndSub();
     const subTabs = getSubTabs(hub);
-    if (subTabs.length > 0) {
-      htmlEl.classList.add("agn-has-sub");
-    } else {
-      htmlEl.classList.remove("agn-has-sub");
-    }
 
     let nav = document.getElementById("apple-global-nav");
     if (!nav) {
@@ -102,11 +93,10 @@
     }
 
     const segHTML = HUBS.map(
-      (h) =>
-        `<a href="${h.href}" class="${h.id === hub ? "is-active" : ""}">${h.label}</a>`
+      (h) => `<a href="${h.href}" class="${h.id === hub ? "is-active" : ""}">${h.label}</a>`
     ).join("");
 
-    const subHTML = subTabs.length
+    const rightHTML = subTabs.length
       ? `<div class="agn-sub" role="tablist" aria-label="子模块切换">${subTabs
           .map(
             (t) =>
@@ -117,24 +107,16 @@
               }</a>`
           )
           .join("")}</div>`
-      : "";
-
-    const hubDesc =
-      hub === "words"
-        ? "单词 · 词根 · 错题"
-        : hub === "reading"
-        ? "原版精读 · 分级阅读"
-        : hub === "course"
-        ? "新概念第二册"
-        : "48 国际音标";
+      : `<div class="agn-right-label">${hub === "course" ? "新概念第二册" : "48 国际音标"}</div>`;
 
     nav.innerHTML =
       `<div class="agn-main">` +
-      `<a class="agn-brand" href="${base}/index.html"><span class="agn-logo">En</span><span class="agn-brand-text">English Study</span></a>` +
+      `<div class="agn-left">` +
+      `<a class="agn-brand" href="${base}/index.html" title="English Study"><span class="agn-logo">En</span></a>` +
       `<div class="agn-seg">${segHTML}</div>` +
-      `<div class="agn-right">${hubDesc}</div>` +
       `</div>` +
-      subHTML;
+      rightHTML +
+      `</div>`;
   }
 
   if (document.readyState === "loading") {
