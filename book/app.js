@@ -147,10 +147,7 @@
       const key = matched.replace(/\s+/g, ' ').toLowerCase();
       const trans = collectedMap.get(key) || '';
       const isMastered = masteredTerms.has(key);
-      const tip = isMastered
-        ? (trans ? `已掌握（双击恢复标记） · ${trans}` : '已掌握（双击恢复标记）')
-        : (trans ? `已收录（双击标记已掌握） · ${trans}` : '错题本已收录（双击标记已掌握）');
-      out += `<mark class="bk-collected${isMastered ? ' is-mastered' : ''}" data-term="${esc(key)}" title="${esc(tip)}">${esc(matched)}</mark>`;
+      out += `<mark class="bk-collected${isMastered ? ' is-mastered' : ''}" data-term="${esc(key)}"${trans ? ` title="${esc(trans)}"` : ''}>${esc(matched)}</mark>`;
       last = m.index + matched.length;
       if (m.index === collectedRegex.lastIndex) collectedRegex.lastIndex++;
     }
@@ -984,9 +981,8 @@
       const ek = (el.dataset.term || el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
       if (ek === key) {
         el.classList.toggle('is-mastered', nowMastered);
-        el.title = nowMastered
-          ? (trans ? `已掌握（双击恢复标记） · ${trans}` : '已掌握（双击恢复标记）')
-          : (trans ? `已收录（双击标记已掌握） · ${trans}` : '错题本已收录（双击标记已掌握）');
+        if (trans) el.title = trans;
+        else el.removeAttribute('title');
       }
     });
     toast(nowMastered ? `✓ 已将「${mk.textContent}」标记为已掌握` : `已恢复「${mk.textContent}」的蓝色标记`);
