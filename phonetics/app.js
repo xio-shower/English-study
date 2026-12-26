@@ -296,7 +296,7 @@
     h += '<div class="hero"><div class="big">/' + p.ipa + '/</div><div class="meta"><div class="tags"><span>' + (p.cat === 'vowel' ? '元音' : '辅音') + '</span><span>' + p.group + '</span>' + (p.voice ? '<span>' + p.voice + '辅音</span>' : '') +
       (r ? '<span class="best">最高 ' + r.best + ' 分 · 练习 ' + r.n + ' 次</span>' : '') + '</div>' +
       '<div class="btns"><button class="pri" data-act="ph">🔊 音素示范</button><button data-act="ph-slow">🐢 慢速</button><button data-act="w0">🔊 代表词 ' + esc(p.wordObjs[0].w) + '</button></div>' +
-      '<div class="note">音素示范采用牛津高阶词典（OALD 10）等真人标准英式 RP 原声录音，48 个音标均为独立真人录制。</div></div></div>';
+      '<div class="note">音素示范采用牛津高阶词典（OALD 10）等真人标准英式 RP 原声录音，48 个音标均为独立真人录制 · 快捷键：← / → 切换上一个/下一个，Space 播放示范。</div></div></div>';
 
     h += '<div class="cols"><div class="col">';
     h += '<section class="box"><h3>👄 口型舌位</h3><p>' + esc(p.mouth) + '</p><ol class="steps">' + p.steps.map(s => '<li>' + esc(s) + '</li>').join('') + '</ol></section>';
@@ -540,6 +540,24 @@
     if (id === 'qmode') S.quiz.mode = e.target.value;
     if (id === 'qcue') S.quiz.cue = e.target.value;
     if (['qscope', 'qmode', 'qcue'].includes(id)) { newQuizItem(); render(); }
+  });
+  document.addEventListener('keydown', e => {
+    if (!curP) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const idx = P.indexOf(curP);
+      if (idx >= 0) location.hash = '#/p/' + P[(idx + P.length - 1) % P.length].id;
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const idx = P.indexOf(curP);
+      if (idx >= 0) location.hash = '#/p/' + P[(idx + 1) % P.length].id;
+    } else if (e.code === 'Space' || e.key === ' ') {
+      e.preventDefault();
+      Audio2.phoneme(curP);
+    }
   });
   window.addEventListener('hashchange', render);
   render();
