@@ -17,7 +17,7 @@ a{color:var(--pri);text-decoration:none}
 .top .tools{display:flex;gap:8px;align-items:center}
 .top .tools button{background:#312e81;color:#fff;border-color:#4338ca}
 .prog{font-size:13px;color:#c7d2fe}.prog b{color:#fff;font-size:16px}
-.wrap{max-width:1240px;margin:0 auto;padding:20px}
+.wrap{max-width:1200px;margin:0 auto;padding:20px}
 .intro{background:var(--pri2);border:1px solid #c7d2fe;padding:12px 16px;border-radius:10px;margin-bottom:16px}
 .warn{color:var(--no)}
 .sec{margin:24px 0 10px;font-size:20px}

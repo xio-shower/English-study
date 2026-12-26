@@ -78,7 +78,7 @@ button, input, textarea, select {
 }
 
 .topbar-inner {
-  max-width: 1400px;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 10px 24px;
   display: flex;
@@ -316,7 +316,7 @@ button, input, textarea, select {
 }
 
 .hero-inner {
-  max-width: 1280px;
+  max-width: 1200px;
   margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
@@ -380,7 +380,7 @@ button, input, textarea, select {
 }
 
 .catalog-wrap {
-  max-width: 1280px;
+  max-width: 1200px;
   margin: -24px auto 60px;
   padding: 0 24px;
 }
@@ -571,7 +571,7 @@ button, input, textarea, select {
 
 /* ---------- Single Lesson Page Layout ---------- */
 .lesson-shell {
-  max-width: 1400px;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 22px 24px 64px;
 }

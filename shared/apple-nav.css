@@ -50,10 +50,10 @@ body.is-locked #apple-global-nav {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Centered 1400px inner container */
+/* Centered 1200px inner container */
 .agn-inner {
   width: 100%;
-  max-width: 1400px;
+  max-width: 1200px;
   min-height: var(--agn-h);
   margin: 0 auto;
   padding: 0 20px;

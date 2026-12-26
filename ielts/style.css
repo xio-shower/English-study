@@ -25,7 +25,7 @@ a:hover{text-decoration:underline}
 .top .tools button{background:#1e3a4c;color:#fff;border-color:#335870;font-size:13px;padding:5px 10px}
 .prog{font-size:13px;color:#94a3b8}.prog b{color:#5eead4;font-size:15px}
 
-.wrap{max-width:1240px;margin:0 auto;padding:20px}
+.wrap{max-width:1200px;margin:0 auto;padding:20px}
 .banner{background:linear-gradient(135deg,#f0fdfa,#eff6ff);border:1px solid var(--pri-line);border-radius:14px;padding:16px 20px;margin-bottom:18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
 .banner h1{margin:0 0 4px;font-size:20px;color:#0f2937}
 .banner p{margin:0;color:var(--mute);font-size:14px}
