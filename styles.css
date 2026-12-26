@@ -229,7 +229,8 @@ button {
 }
 
 .container {
-  max-width: 1240px;
+  width: 100%;
+  max-width: 1400px;
   margin: 0 auto;
   padding-left: 20px;
   padding-right: 20px;
@@ -659,23 +660,31 @@ button {
   flex-shrink: 0;
 }
 
-/* Card Focus Mode */
+/* Card Focus Mode — Locked 1400px grid (never shifts width with content) */
 .card-mode-wrap {
-  max-width: 1000px;
+  width: 100%;
+  max-width: 1360px;
   margin: 0 auto;
 }
 
 .card-mode-layout {
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 18px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 230px;
+  align-items: start;
+  gap: 20px;
+  width: 100%;
 }
 
 .card-main-col {
-  flex: 1;
+  width: 100%;
   min-width: 0;
-  max-width: 760px;
+  max-width: none;
+}
+
+@media (max-width: 980px) {
+  .card-mode-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Left-side Word Variants Panel (POS & Tense Inflections) */
@@ -909,7 +918,7 @@ button {
 
 /* Right-side 15-word Quick Locator */
 .word-locator {
-  width: 206px;
+  width: 230px;
   flex-shrink: 0;
   position: sticky;
   top: 152px;
@@ -1111,6 +1120,9 @@ kbd {
 
 /* Vocabulary Card (shared by Card Mode & List Mode) */
 .vocab-card {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
   background: var(--surface);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-lg);
